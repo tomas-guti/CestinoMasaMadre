@@ -303,6 +303,7 @@ function Checkout({
     comuna: "",
   });
   const [errors, setErrors] = useState({});
+  const [privacyConsent, setPrivacyConsent] = useState(false);
 
   const update = (event) => {
     setForm({ ...form, [event.target.name]: event.target.value });
@@ -319,6 +320,9 @@ function Checkout({
     }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) nextErrors.email = "Ingresa un correo válido.";
     if (!form.telefono.trim()) nextErrors.telefono = "Ingresa un teléfono de contacto.";
+    if (!privacyConsent) {
+      nextErrors.privacyConsent = "Debes autorizar el tratamiento de tus datos para continuar.";
+    }
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length === 0) onPayment(form);
   };
@@ -373,8 +377,31 @@ function Checkout({
           </section>
           <section className="form-section payment-section">
             <div className="form-section-title"><span>02</span><h2>Pago</h2></div>
-            <div className="payment-note"><Check size={17} /><span>Pago seguro de demostración</span><span className="payment-method">Simulación</span></div>
+            <div className="payment-note">
+              <Check size={17} />
+              <span>Pago procesado mediante pasarela externa Webpay Plus (Transbank). Cestino Masa Madre no captura ni almacena datos de tarjetas bancarias (Cumplimiento PCI-DSS Delegado).</span>
+            </div>
           </section>
+          <label className="privacy-consent">
+            <input
+              type="checkbox"
+              name="privacyConsent"
+              required
+              checked={privacyConsent}
+              aria-invalid={Boolean(errors.privacyConsent)}
+              aria-describedby={errors.privacyConsent ? "privacy-consent-error" : undefined}
+              onChange={(event) => {
+                setPrivacyConsent(event.target.checked);
+                setErrors({ ...errors, privacyConsent: "" });
+              }}
+            />
+            <span>Autorizo el tratamiento de mis datos personales (nombre, teléfono y dirección) exclusivamente para la gestión y despacho de este pedido, conforme a la Ley N° 19.628 sobre Protección de la Vida Privada.</span>
+          </label>
+          {errors.privacyConsent && (
+            <small className="privacy-consent-error" id="privacy-consent-error" role="alert">
+              {errors.privacyConsent}
+            </small>
+          )}
           {pendingOrderId ? (
             <div className="pending-payment-actions">
               <p>Pedido #{pendingOrderId} pendiente de pago.</p>

@@ -1,0 +1,6 @@
+CREATE TABLE Usuario (
+    id_usuario INT AUTO_INCREMENT PRIMARY KEY,
+    email VARCHAR(254) NOT NULL UNIQUE,
+    password_hash VARCHAR(60) NOT NULL,
+    rol VARCHAR(20) NOT NULL DEFAULT 'admin'
+) ENGINE=InnoDB;

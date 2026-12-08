@@ -3,6 +3,13 @@ CREATE DATABASE IF NOT EXISTS cestino_db;
 USE cestino_db;
 
 -- 2. Crear las tablas principales
+CREATE TABLE Usuario (
+    id_usuario INT AUTO_INCREMENT PRIMARY KEY,
+    email VARCHAR(254) NOT NULL UNIQUE,
+    password_hash VARCHAR(60) NOT NULL,
+    rol VARCHAR(20) NOT NULL DEFAULT 'admin'
+) ENGINE=InnoDB;
+
 CREATE TABLE Cliente (
     id_cliente INT AUTO_INCREMENT PRIMARY KEY,
     nombre VARCHAR(100) NOT NULL,

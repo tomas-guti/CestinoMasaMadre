@@ -1,6 +1,7 @@
 import "dotenv/config";
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
+import pool from "./db.js";
 
 const bcryptHashPattern = /^\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}$/;
 
@@ -17,8 +18,15 @@ export async function login(request, response) {
     return response.status(400).json({ message: "Correo o contraseña inválidos." });
   }
 
-  const adminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
-  const passwordHash = process.env.ADMIN_PASSWORD_HASH;
+  const normalizedEmail = email.trim().toLowerCase();
+  const [admins] = await pool.execute(
+    "SELECT email, password_hash FROM Usuario WHERE email = ? AND rol = 'admin' LIMIT 1",
+    [normalizedEmail],
+  );
+  const databaseAdmin = admins[0];
+  const adminEmail = databaseAdmin?.email?.trim().toLowerCase()
+    ?? process.env.ADMIN_EMAIL?.trim().toLowerCase();
+  const passwordHash = databaseAdmin?.password_hash ?? process.env.ADMIN_PASSWORD_HASH;
   const jwtSecret = process.env.JWT_SECRET;
   const bcryptCost = Number(passwordHash?.slice(4, 6));
 
@@ -35,7 +43,7 @@ export async function login(request, response) {
   }
 
   const passwordMatches = await bcrypt.compare(password, passwordHash);
-  if (email.trim().toLowerCase() !== adminEmail || !passwordMatches) {
+  if (normalizedEmail !== adminEmail || !passwordMatches) {
     return response.status(401).json({ message: "Credenciales incorrectas." });
   }
 

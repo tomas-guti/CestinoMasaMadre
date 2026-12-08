@@ -2,6 +2,8 @@ import "dotenv/config";
 import cors from "cors";
 import { rateLimit } from "express-rate-limit";
 import express from "express";
+import helmet from "helmet";
+import pool from "./db.js";
 import { login } from "./authController.js";
 import authenticateToken from "./authMiddleware.js";
 import {
@@ -19,11 +21,12 @@ import {
   updateProduct,
 } from "./productController.js";
 
-const frontendOrigin = process.env.FRONTEND_ORIGIN;
-
-if (!frontendOrigin) {
-  throw new Error("Falta configurar FRONTEND_ORIGIN en las variables de entorno.");
-}
+const frontendOrigin = (process.env.FRONTEND_URL || process.env.FRONTEND_ORIGIN)
+  ?.trim()
+  .replace(/\/+$/, "");
+const allowedOrigins = new Set(
+  ["http://localhost:5173", frontendOrigin].filter(Boolean),
+);
 
 if (!process.env.JWT_SECRET || Buffer.byteLength(process.env.JWT_SECRET) < 32) {
   throw new Error("JWT_SECRET debe tener al menos 32 bytes.");
@@ -32,14 +35,28 @@ if (!process.env.JWT_SECRET || Buffer.byteLength(process.env.JWT_SECRET) < 32) {
 const app = express();
 const port = Number(process.env.PORT) || 3000;
 
+app.use(helmet());
 app.use(
   cors({
     origin: (origin, callback) => {
-      callback(null, origin === frontendOrigin);
+      callback(null, !origin || allowedOrigins.has(origin.replace(/\/+$/, "")));
     },
   }),
 );
 app.use(express.json({ limit: "10kb" }));
+
+app.get("/api/health", async (request, response, next) => {
+  try {
+    await pool.execute("SELECT 1");
+    return response.status(200).json({
+      status: "ok",
+      database: "connected",
+      timestamp: new Date().toISOString(),
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
 
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
