@@ -16,10 +16,14 @@ import {
 
 const bcryptHashPattern = /^\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}$/;
 
+function normalizeRole(rol) {
+  return String(rol || "").trim().toUpperCase();
+}
+
 function sessionResponse(user) {
   const sessionUser = {
     ...user,
-    rol: typeof user.rol === "string" ? user.rol.trim().toUpperCase() : user.rol,
+    rol: normalizeRole(user.rol),
   };
   const { token, expiresAt } = createAuthToken(sessionUser);
   return {
@@ -39,7 +43,7 @@ function readSecurityQuestion(value) {
 
 function publicProfile(user) {
   return {
-    ...publicUser(user),
+    ...publicUser({ ...user, rol: normalizeRole(user.rol) }),
     pregunta_seguridad: user.pregunta_seguridad,
   };
 }

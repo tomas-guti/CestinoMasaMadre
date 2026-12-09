@@ -5,6 +5,10 @@ import { publicUser } from "./authUtils.js";
 
 const userRoles = new Set(["ADMIN", "OPERADOR"]);
 
+function normalizeRole(rol) {
+  return String(rol || "").trim().toUpperCase();
+}
+
 export default async function authenticateToken(request, response, next) {
   const authorization = request.get("authorization");
   const [scheme, token, ...extraParts] = authorization?.split(" ") ?? [];
@@ -19,14 +23,18 @@ export default async function authenticateToken(request, response, next) {
       issuer: "cestino-api",
       audience: "cestino-admin",
     });
+    const role = payload && typeof payload === "object"
+      ? normalizeRole(payload.rol)
+      : "";
 
     if (
-      typeof payload === "string" ||
+      !payload ||
+      typeof payload !== "object" ||
       !Number.isSafeInteger(payload.id) ||
       payload.id < 1 ||
       typeof payload.nombre !== "string" ||
       typeof payload.email !== "string" ||
-      !userRoles.has(payload.rol) ||
+      !userRoles.has(role) ||
       typeof payload.exp !== "number"
     ) {
       return response.status(401).json({ message: "El token no contiene una identidad válida." });
@@ -45,7 +53,7 @@ export default async function authenticateToken(request, response, next) {
     }
 
     request.user = {
-      ...publicUser(user),
+      ...publicUser({ ...user, rol: normalizeRole(user.rol) }),
       expiresAt: payload.exp * 1000,
     };
     return next();
@@ -58,7 +66,7 @@ export default async function authenticateToken(request, response, next) {
 }
 
 export function requireAdmin(request, response, next) {
-  if (request.user?.rol !== "ADMIN") {
+  if (normalizeRole(request.user?.rol) !== "ADMIN") {
     return response.status(403).json({ message: "Se requiere el rol ADMIN para esta operación." });
   }
   return next();

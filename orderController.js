@@ -12,10 +12,15 @@ const orderStatuses = new Set([
   "PENDIENTE",
   "EN_PREPARACION",
   "LISTO_RETIRO",
+  "EN_CAMINO",
   "ENTREGADO",
   "CANCELADO",
 ]);
 const deliveryTypes = new Set(["RETIRO", "DESPACHO"]);
+const orderStatusesByDelivery = {
+  RETIRO: new Set(["PENDIENTE", "EN_PREPARACION", "LISTO_RETIRO", "ENTREGADO", "CANCELADO"]),
+  DESPACHO: new Set(["PENDIENTE", "EN_PREPARACION", "EN_CAMINO", "ENTREGADO", "CANCELADO"]),
+};
 const deliveryCost = 2500;
 const maxOrderAmount = 2147483647;
 
@@ -192,7 +197,7 @@ export async function updateOrderStatus(request, response, next) {
     transactionStarted = true;
 
     const [orders] = await connection.execute(
-      "SELECT estado FROM Pedido WHERE id_pedido = ? FOR UPDATE",
+      "SELECT estado, tipo_entrega FROM Pedido WHERE id_pedido = ? FOR UPDATE",
       [id],
     );
     if (orders.length === 0) {
@@ -200,6 +205,20 @@ export async function updateOrderStatus(request, response, next) {
     }
 
     const previousStatus = String(orders[0].estado).trim().toUpperCase();
+    const deliveryType = String(orders[0].tipo_entrega || "").trim().toUpperCase();
+    const deliveryStatuses = orderStatusesByDelivery[deliveryType];
+    if (!deliveryStatuses) {
+      throw new RequestError(409, "La modalidad de entrega del pedido no es válida.");
+    }
+    if (!deliveryStatuses.has(normalizedStatus)) {
+      throw new RequestError(
+        400,
+        deliveryType === "RETIRO"
+          ? "El estado EN_CAMINO no es válido para pedidos de retiro."
+          : "El estado LISTO_RETIRO no es válido para pedidos de despacho.",
+      );
+    }
+
     if (previousStatus === "CANCELADO" && normalizedStatus !== "CANCELADO") {
       throw new RequestError(409, "Un pedido cancelado no se puede reactivar.");
     }

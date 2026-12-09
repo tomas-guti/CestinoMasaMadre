@@ -13,6 +13,14 @@ import {
 
 const allowedRoles = new Set(["ADMIN", "OPERADOR"]);
 
+function normalizeRole(rol) {
+  return String(rol || "").trim().toUpperCase();
+}
+
+function toPublicUser(user) {
+  return publicUser({ ...user, rol: normalizeRole(user.rol) });
+}
+
 function readUserId(value) {
   if (!/^[1-9]\d*$/.test(value)) {
     throw new HttpError(400, "El identificador de usuario no es válido.");
@@ -25,15 +33,16 @@ function readUserId(value) {
 }
 
 function readRole(value) {
-  if (typeof value !== "string" || !allowedRoles.has(value)) {
+  const role = normalizeRole(value);
+  if (!allowedRoles.has(role)) {
     throw new HttpError(400, "El rol debe ser ADMIN u OPERADOR.");
   }
-  return value;
+  return role;
 }
 
 async function lockActiveAdmins(connection) {
   const [admins] = await connection.execute(
-    "SELECT id_usuario FROM Usuario WHERE rol = 'ADMIN' AND activo = 1 FOR UPDATE",
+    "SELECT id_usuario FROM Usuario WHERE UPPER(TRIM(rol)) = 'ADMIN' AND activo = 1 FOR UPDATE",
   );
   return admins;
 }
@@ -44,7 +53,7 @@ export async function listUsers(request, response) {
     FROM Usuario
     ORDER BY nombre, id_usuario`,
   );
-  return response.json(users.map(publicUser));
+  return response.json(users.map(toPublicUser));
 }
 
 export async function createUser(request, response) {
@@ -76,7 +85,7 @@ export async function createUser(request, response) {
         activo: 1,
       };
     });
-    return response.status(201).json(publicUser(user));
+    return response.status(201).json(toPublicUser(user));
   } catch (error) {
     return rethrowDuplicateEmail(error);
   }
@@ -109,9 +118,10 @@ export async function updateUser(request, response) {
       if (!current) {
         throw new HttpError(404, "El usuario indicado no existe.");
       }
+      const currentRole = normalizeRole(current.rol);
       if (
         current.activo &&
-        current.rol === "ADMIN" &&
+        currentRole === "ADMIN" &&
         rol !== "ADMIN" &&
         activeAdmins.length <= 1
       ) {
@@ -127,7 +137,7 @@ export async function updateUser(request, response) {
       await writeAudit(connection, request.user.id, "USER_UPDATE", `Usuario ${id} actualizado`);
       return { ...current, nombre, email, rol };
     });
-    return response.json(publicUser(user));
+    return response.json(toPublicUser(user));
   } catch (error) {
     return rethrowDuplicateEmail(error);
   }
@@ -156,10 +166,11 @@ export async function updateUserStatus(request, response) {
     if (!current) {
       throw new HttpError(404, "El usuario indicado no existe.");
     }
+    const currentRole = normalizeRole(current.rol);
     if (
       !activo &&
       current.activo &&
-      current.rol === "ADMIN" &&
+      currentRole === "ADMIN" &&
       activeAdmins.length <= 1
     ) {
       throw new HttpError(409, "No puedes desactivar al último ADMIN activo.");
@@ -177,7 +188,7 @@ export async function updateUserStatus(request, response) {
     );
     return { ...current, activo: activo ? 1 : 0 };
   });
-  return response.json(publicUser(user));
+  return response.json(toPublicUser(user));
 }
 
 export async function resetUserPassword(request, response) {

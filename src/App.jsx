@@ -498,11 +498,18 @@ const emptyProduct = {
   imagen: "",
   tag: "",
 };
-const orderStatuses = ["PENDIENTE", "EN_PREPARACION", "LISTO_RETIRO", "ENTREGADO", "CANCELADO"];
+const orderStatusesForDelivery = (tipoEntrega) => [
+  "PENDIENTE",
+  "EN_PREPARACION",
+  tipoEntrega === "RETIRO" ? "LISTO_RETIRO" : "EN_CAMINO",
+  "ENTREGADO",
+  "CANCELADO",
+];
 const orderStatusLabels = {
   PENDIENTE: "Pendiente",
   EN_PREPARACION: "En preparación",
   LISTO_RETIRO: "Listo para retiro",
+  EN_CAMINO: "En camino",
   ENTREGADO: "Entregado",
   CANCELADO: "Cancelado",
 };
@@ -995,9 +1002,7 @@ function Admin({ user, onUserUpdated, onLogout }) {
                 <thead><tr><th>Pedido</th><th>Nombre</th><th>Email</th><th>Despacho</th><th>Teléfono</th><th>Fecha</th><th>Total</th><th>Estado</th><th>Acciones</th></tr></thead>
                 <tbody>
                   {orders.map((order) => {
-                    const statuses = orderStatuses.includes(order.estado)
-                      ? orderStatuses
-                      : [order.estado, ...orderStatuses];
+                    const statuses = orderStatusesForDelivery(order.tipo_entrega);
                     return (
                       <tr key={order.id_pedido}>
                         <td><strong>#{order.id_pedido}</strong></td>
@@ -1402,7 +1407,10 @@ function OrderTrackingDialog({ onClose }) {
     await refreshOrder(nextQuery);
   };
 
-  const activeStage = order ? orderStatuses.indexOf(order.estado) : -1;
+  const trackingStages = order
+    ? orderStatusesForDelivery(order.tipo_entrega).slice(0, 4)
+    : [];
+  const activeStage = order ? trackingStages.indexOf(order.estado) : -1;
 
   return (
     <div
@@ -1496,7 +1504,7 @@ function OrderTrackingDialog({ onClose }) {
                   <p className="tracking-cancelled">Este pedido fue cancelado.</p>
                 ) : (
                   <ol className="tracking-progress" aria-label="Etapas del pedido">
-                    {orderStatuses.slice(0, 4).map((stage, index) => (
+                    {trackingStages.map((stage, index) => (
                       <li
                         key={stage}
                         className={index <= activeStage ? "tracking-stage completed" : "tracking-stage"}

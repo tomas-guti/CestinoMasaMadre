@@ -54,7 +54,14 @@ CREATE TABLE Pedido (
     total INT NOT NULL,
     tipo_entrega VARCHAR(20) NOT NULL DEFAULT 'DESPACHO',
     costo_envio INT NOT NULL DEFAULT 0,
-    estado VARCHAR(50) NOT NULL DEFAULT 'PENDIENTE',
+    estado ENUM(
+        'PENDIENTE',
+        'EN_PREPARACION',
+        'LISTO_RETIRO',
+        'EN_CAMINO',
+        'ENTREGADO',
+        'CANCELADO'
+    ) NOT NULL DEFAULT 'PENDIENTE',
     numero_boleta VARCHAR(100) NULL UNIQUE,
     INDEX idx_pedido_estado_fecha (estado, fecha),
     FOREIGN KEY (id_cliente) REFERENCES Cliente(id_cliente)
