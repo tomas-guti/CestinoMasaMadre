@@ -13,7 +13,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import api from "./api.js";
+import api, { parseAuthSession } from "./api.js";
 import {
   isValidPassword,
   PasswordRequirements,
@@ -2062,8 +2062,9 @@ export function AdminApp({ onExit }) {
     api.get("/api/admin/session")
       .then((result) => {
         if (active) {
+          const session = parseAuthSession(result.data, token);
           setAuthenticated(true);
-          setUser(result.data.user);
+          setUser(session.user);
           setError("");
           expirationTimer = window.setTimeout(() => {
             localStorage.removeItem(tokenStorageKey);
@@ -2071,7 +2072,7 @@ export function AdminApp({ onExit }) {
             setAuthenticated(false);
             setUser(null);
             setError("La sesión expiró. Inicia sesión nuevamente.");
-          }, Math.max(result.data.user.expiresAt - Date.now(), 0));
+          }, session.user.expiresAt - Date.now());
         }
       })
       .catch((requestError) => {
@@ -2100,12 +2101,18 @@ export function AdminApp({ onExit }) {
     setError("");
     try {
       const response = await api.post("/api/auth/login", { email, password });
-      localStorage.setItem(tokenStorageKey, response.data.token);
-      setUser(response.data.user);
-      setToken(response.data.token);
+      const session = parseAuthSession(response.data);
+      localStorage.setItem(tokenStorageKey, session.token);
+      setUser(session.user);
+      setToken(session.token);
     } catch (requestError) {
+      const sessionError = requestError.message ===
+        "El servidor devolvió una sesión de usuario no válida."
+        ? requestError.message
+        : null;
       setError(
         requestError.response?.data?.message ||
+          sessionError ||
           "No se pudo conectar con el servidor.",
       );
     } finally {
@@ -2123,11 +2130,10 @@ export function AdminApp({ onExit }) {
   };
 
   const updateAccount = (result) => {
-    if (result.token) {
-      localStorage.setItem(tokenStorageKey, result.token);
-      setToken(result.token);
-    }
-    setUser(result.user);
+    const session = parseAuthSession(result, token);
+    localStorage.setItem(tokenStorageKey, session.token);
+    setToken(session.token);
+    setUser(session.user);
   };
 
   if (validating) {

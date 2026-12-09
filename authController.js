@@ -17,12 +17,16 @@ import {
 const bcryptHashPattern = /^\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}$/;
 
 function sessionResponse(user) {
-  const { token, expiresAt } = createAuthToken(user);
+  const sessionUser = {
+    ...user,
+    rol: typeof user.rol === "string" ? user.rol.trim().toUpperCase() : user.rol,
+  };
+  const { token, expiresAt } = createAuthToken(sessionUser);
   return {
     token,
     tokenType: "Bearer",
     expiresIn: 900,
-    user: { ...publicUser(user), expiresAt },
+    user: { ...publicUser(sessionUser), expiresAt },
   };
 }
 
