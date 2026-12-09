@@ -144,9 +144,13 @@ function Catalog({ products, onAdd, loading, error, onRetry }) {
   const [category, setCategory] = useState("Todos");
   const categories = ["Todos", "Panes", "Pasteles"];
   const filteredProducts =
-    category === "Todos"
+    category.trim().toLowerCase() === "todos"
       ? products
-      : products.filter((product) => product.categoria === category);
+      : products.filter(
+          (product) =>
+            (product.categoria || "").trim().toLowerCase() ===
+            category.trim().toLowerCase(),
+        );
 
   return (
     <main className="page-shell">
@@ -1444,11 +1448,13 @@ export function AdminApp({ onExit }) {
 }
 
 function App() {
-  const isAdminPath = () => window.location.pathname.replace(/\/+$/, "") === "/admin";
-  const [isAdminRoute, setIsAdminRoute] = useState(isAdminPath);
+  const [isAdminRoute, setIsAdminRoute] = useState(() =>
+    window.location.pathname.toLowerCase().startsWith("/admin"),
+  );
 
   useEffect(() => {
-    const syncRoute = () => setIsAdminRoute(isAdminPath());
+    const syncRoute = () =>
+      setIsAdminRoute(window.location.pathname.toLowerCase().startsWith("/admin"));
     window.addEventListener("popstate", syncRoute);
     return () => window.removeEventListener("popstate", syncRoute);
   }, []);
