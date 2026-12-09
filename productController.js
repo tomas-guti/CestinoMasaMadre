@@ -1,4 +1,5 @@
 import pool from "./db.js";
+import { registrarAuditoria, withTransaction } from "./authUtils.js";
 
 class RequestError extends Error {
   constructor(status, message) {
@@ -104,6 +105,7 @@ export async function getProducts(request, response, next) {
         imagen,
         tag
       FROM Producto
+      WHERE activo = 1
       ORDER BY id_producto`,
     );
 
@@ -113,24 +115,57 @@ export async function getProducts(request, response, next) {
   }
 }
 
+export async function getAdminProducts(request, response, next) {
+  try {
+    const [products] = await pool.execute(
+      `SELECT
+        id_producto AS id,
+        nombre,
+        categoria,
+        detalle,
+        precio,
+        stock,
+        imagen,
+        tag,
+        activo
+      FROM Producto
+      ORDER BY id_producto`,
+    );
+    return response.json(
+      products.map((product) => ({ ...product, activo: Boolean(product.activo) })),
+    );
+  } catch (error) {
+    return next(error);
+  }
+}
+
 export async function createProduct(request, response, next) {
   try {
     const product = readProduct(request.body);
-    const [result] = await pool.execute(
-      `INSERT INTO Producto (nombre, categoria, detalle, precio, stock, imagen, tag)
-      VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [
-        product.nombre,
-        product.categoria,
-        product.detalle,
-        product.precio,
-        product.stock,
-        product.imagen,
-        product.tag,
-      ],
-    );
+    const createdProduct = await withTransaction(async (connection) => {
+      const [result] = await connection.execute(
+        `INSERT INTO Producto (nombre, categoria, detalle, precio, stock, imagen, tag, activo)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 1)`,
+        [
+          product.nombre,
+          product.categoria,
+          product.detalle,
+          product.precio,
+          product.stock,
+          product.imagen,
+          product.tag,
+        ],
+      );
+      await registrarAuditoria(
+        connection,
+        request.user.email,
+        "PRODUCT_CREATE",
+        `Producto ${result.insertId} creado`,
+      );
+      return { id: result.insertId, ...product, activo: true };
+    });
 
-    return response.status(201).json({ id: result.insertId, ...product });
+    return response.status(201).json(createdProduct);
   } catch (error) {
     return handleRequestError(error, response, next);
   }
@@ -140,33 +175,39 @@ export async function updateProduct(request, response, next) {
   try {
     const id = readProductId(request.params.id);
     const product = readProduct(request.body, { requireAllFields: true });
-    const [result] = await pool.execute(
-      `UPDATE Producto
-      SET nombre = ?, categoria = ?, detalle = ?, precio = ?, stock = ?, imagen = ?, tag = ?
-      WHERE id_producto = ?`,
-      [
-        product.nombre,
-        product.categoria,
-        product.detalle,
-        product.precio,
-        product.stock,
-        product.imagen,
-        product.tag,
-        id,
-      ],
-    );
-
-    if (result.affectedRows === 0) {
-      const [products] = await pool.execute(
-        "SELECT id_producto FROM Producto WHERE id_producto = ?",
+    const updatedProduct = await withTransaction(async (connection) => {
+      const [products] = await connection.execute(
+        "SELECT activo FROM Producto WHERE id_producto = ? FOR UPDATE",
         [id],
       );
       if (products.length === 0) {
         throw new RequestError(404, "El producto indicado no existe.");
       }
-    }
+      await connection.execute(
+        `UPDATE Producto
+        SET nombre = ?, categoria = ?, detalle = ?, precio = ?, stock = ?, imagen = ?, tag = ?
+        WHERE id_producto = ?`,
+        [
+          product.nombre,
+          product.categoria,
+          product.detalle,
+          product.precio,
+          product.stock,
+          product.imagen,
+          product.tag,
+          id,
+        ],
+      );
+      await registrarAuditoria(
+        connection,
+        request.user.email,
+        "PRODUCT_UPDATE",
+        `Producto ${id} editado`,
+      );
+      return { id, ...product, activo: Boolean(products[0].activo) };
+    });
 
-    return response.json({ id, ...product });
+    return response.json(updatedProduct);
   } catch (error) {
     return handleRequestError(error, response, next);
   }
@@ -175,22 +216,60 @@ export async function updateProduct(request, response, next) {
 export async function deleteProduct(request, response, next) {
   try {
     const id = readProductId(request.params.id);
-    const [result] = await pool.execute(
-      "DELETE FROM Producto WHERE id_producto = ?",
-      [id],
-    );
+    await withTransaction(async (connection) => {
+      const [products] = await connection.execute(
+        "SELECT activo FROM Producto WHERE id_producto = ? FOR UPDATE",
+        [id],
+      );
+      if (products.length === 0) {
+        throw new RequestError(404, "El producto indicado no existe.");
+      }
+      if (!products[0].activo) return;
 
-    if (result.affectedRows === 0) {
-      throw new RequestError(404, "El producto indicado no existe.");
-    }
-
+      await connection.execute(
+        "UPDATE Producto SET activo = 0 WHERE id_producto = ?",
+        [id],
+      );
+      await registrarAuditoria(
+        connection,
+        request.user.email,
+        "PRODUCT_DEACTIVATE",
+        `Producto ${id} desactivado`,
+      );
+    });
     return response.status(204).end();
   } catch (error) {
-    if (error.code === "ER_ROW_IS_REFERENCED_2") {
-      return response.status(409).json({
-        message: "No se puede eliminar el producto porque está asociado a pedidos.",
-      });
-    }
+    return handleRequestError(error, response, next);
+  }
+}
+
+export async function toggleProduct(request, response, next) {
+  try {
+    const id = readProductId(request.params.id);
+    const updated = await withTransaction(async (connection) => {
+      const [products] = await connection.execute(
+        "SELECT activo FROM Producto WHERE id_producto = ? FOR UPDATE",
+        [id],
+      );
+      if (products.length === 0) {
+        throw new RequestError(404, "El producto indicado no existe.");
+      }
+
+      const activo = !Boolean(products[0].activo);
+      await connection.execute(
+        "UPDATE Producto SET activo = ? WHERE id_producto = ?",
+        [activo ? 1 : 0, id],
+      );
+      await registrarAuditoria(
+        connection,
+        request.user.email,
+        activo ? "PRODUCT_ACTIVATE" : "PRODUCT_DEACTIVATE",
+        `Producto ${id} ${activo ? "activado" : "desactivado"}`,
+      );
+      return { id, activo };
+    });
+    return response.json(updated);
+  } catch (error) {
     return handleRequestError(error, response, next);
   }
 }

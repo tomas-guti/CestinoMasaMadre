@@ -37,8 +37,8 @@ async function seed() {
   if (admins.length === 0) {
     const passwordHash = await bcrypt.hash(adminPassword, 12);
     await pool.execute(
-      "INSERT INTO Usuario (email, password_hash, rol) VALUES (?, ?, 'admin')",
-      [adminEmail, passwordHash],
+      "INSERT INTO Usuario (nombre, email, password_hash, rol, activo) VALUES (?, ?, ?, 'ADMIN', 1)",
+      ["Administrador", adminEmail, passwordHash],
     );
     console.info(`Administrador creado: ${adminEmail}`);
   } else {

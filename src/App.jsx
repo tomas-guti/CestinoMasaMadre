@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
   Check,
+  ChevronDown,
   CircleUserRound,
   Clock3,
   LogOut,
@@ -13,6 +14,12 @@ import {
   X,
 } from "lucide-react";
 import api from "./api.js";
+import {
+  isValidPassword,
+  PasswordRequirements,
+  ProfileDialog,
+  UsersDialog,
+} from "./AdminAccountViews.jsx";
 
 const metropolitanCommunes = [
   "Alhué",
@@ -85,7 +92,7 @@ function Brand({ onClick }) {
   );
 }
 
-function Header({ view, cartCount, onNavigate, onOpenCart }) {
+function Header({ view, cartCount, onNavigate, onOpenCart, onOpenTracking }) {
   return (
     <header className="site-header">
       <div className="header-inner">
@@ -96,6 +103,9 @@ function Header({ view, cartCount, onNavigate, onOpenCart }) {
             onClick={() => onNavigate("catalog")}
           >
             Catálogo
+          </button>
+          <button className="nav-link tracking-nav-link" onClick={onOpenTracking}>
+            Seguimiento de pedido
           </button>
         </nav>
         <button className="cart-trigger" onClick={onOpenCart} aria-label={`Abrir carrito, ${cartCount} productos`}>
@@ -296,7 +306,10 @@ function Checkout({
   pendingOrderId,
   onResumePayment,
 }) {
-  const total = cart.reduce((sum, item) => sum + item.precio * item.cantidad, 0);
+  const subtotal = cart.reduce((sum, item) => sum + item.precio * item.cantidad, 0);
+  const [tipoEntrega, setTipoEntrega] = useState("DESPACHO");
+  const costoEnvio = tipoEntrega === "DESPACHO" ? 2500 : 0;
+  const total = subtotal + costoEnvio;
   const [form, setForm] = useState({
     nombre: "",
     email: "",
@@ -316,10 +329,12 @@ function Checkout({
     event.preventDefault();
     const nextErrors = {};
     if (!form.nombre.trim()) nextErrors.nombre = "Ingresa tu nombre.";
-    if (!form.calle.trim()) nextErrors.calle = "Ingresa una calle.";
-    if (!form.numero.trim()) nextErrors.numero = "Ingresa un número.";
-    if (!metropolitanCommunes.includes(form.comuna)) {
-      nextErrors.comuna = "Selecciona una comuna de la Región Metropolitana.";
+    if (tipoEntrega === "DESPACHO") {
+      if (!form.calle.trim()) nextErrors.calle = "Ingresa una calle.";
+      if (!form.numero.trim()) nextErrors.numero = "Ingresa un número.";
+      if (!metropolitanCommunes.includes(form.comuna)) {
+        nextErrors.comuna = "Selecciona una comuna de la Región Metropolitana.";
+      }
     }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) nextErrors.email = "Ingresa un correo válido.";
     if (!form.telefono.trim()) nextErrors.telefono = "Ingresa un teléfono de contacto.";
@@ -327,7 +342,7 @@ function Checkout({
       nextErrors.privacyConsent = "Debes autorizar el tratamiento de tus datos para continuar.";
     }
     setErrors(nextErrors);
-    if (Object.keys(nextErrors).length === 0) onPayment(form);
+    if (Object.keys(nextErrors).length === 0) onPayment(form, tipoEntrega);
   };
 
   return (
@@ -341,7 +356,30 @@ function Checkout({
       <div className="checkout-layout">
         <form className="checkout-form" onSubmit={submit} noValidate>
           <section className="form-section">
-            <div className="form-section-title"><span>01</span><h2>Datos de entrega</h2></div>
+            <div className="form-section-title"><span>01</span><h2>Datos del pedido</h2></div>
+            <fieldset className="delivery-options">
+              <legend>Modalidad de entrega</legend>
+              <label className={tipoEntrega === "RETIRO" ? "delivery-option selected" : "delivery-option"}>
+                <input
+                  type="radio"
+                  name="tipo_entrega"
+                  value="RETIRO"
+                  checked={tipoEntrega === "RETIRO"}
+                  onChange={() => setTipoEntrega("RETIRO")}
+                />
+                <span>Retiro en tienda (Ñuñoa — Gratis)</span>
+              </label>
+              <label className={tipoEntrega === "DESPACHO" ? "delivery-option selected" : "delivery-option"}>
+                <input
+                  type="radio"
+                  name="tipo_entrega"
+                  value="DESPACHO"
+                  checked={tipoEntrega === "DESPACHO"}
+                  onChange={() => setTipoEntrega("DESPACHO")}
+                />
+                <span>Despacho a domicilio (+$2.500 CLP)</span>
+              </label>
+            </fieldset>
             <label className="field">
               <span>Nombre completo</span>
               <input name="nombre" value={form.nombre} onChange={update} placeholder="Tu nombre y apellido" autoComplete="name" maxLength={100} required />
@@ -357,26 +395,30 @@ function Checkout({
               <input name="telefono" type="tel" value={form.telefono} onChange={update} placeholder="+56 9 1234 5678" autoComplete="tel" maxLength={30} required />
               {errors.telefono && <small>{errors.telefono}</small>}
             </label>
-            <label className="field">
-              <span>Calle</span>
-              <input name="calle" value={form.calle} onChange={update} placeholder="Nombre de la calle" autoComplete="address-line1" maxLength={150} required />
-              {errors.calle && <small>{errors.calle}</small>}
-            </label>
-            <label className="field">
-              <span>Número</span>
-              <input name="numero" value={form.numero} onChange={update} placeholder="Número y departamento" maxLength={30} required />
-              {errors.numero && <small>{errors.numero}</small>}
-            </label>
-            <label className="field">
-              <span>Comuna</span>
-              <select name="comuna" value={form.comuna} onChange={update} autoComplete="address-level2" required>
-                <option value="">Selecciona una comuna</option>
-                {metropolitanCommunes.map((comuna) => (
-                  <option key={comuna} value={comuna}>{comuna}</option>
-                ))}
-              </select>
-              {errors.comuna && <small>{errors.comuna}</small>}
-            </label>
+            {tipoEntrega === "DESPACHO" && (
+              <>
+                <label className="field">
+                  <span>Calle</span>
+                  <input name="calle" value={form.calle} onChange={update} placeholder="Nombre de la calle" autoComplete="address-line1" maxLength={150} required />
+                  {errors.calle && <small>{errors.calle}</small>}
+                </label>
+                <label className="field">
+                  <span>Número</span>
+                  <input name="numero" value={form.numero} onChange={update} placeholder="Número y departamento" maxLength={30} required />
+                  {errors.numero && <small>{errors.numero}</small>}
+                </label>
+                <label className="field">
+                  <span>Comuna</span>
+                  <select name="comuna" value={form.comuna} onChange={update} autoComplete="address-level2" required>
+                    <option value="">Selecciona una comuna</option>
+                    {metropolitanCommunes.map((comuna) => (
+                      <option key={comuna} value={comuna}>{comuna}</option>
+                    ))}
+                  </select>
+                  {errors.comuna && <small>{errors.comuna}</small>}
+                </label>
+              </>
+            )}
           </section>
           <section className="form-section payment-section">
             <div className="form-section-title"><span>02</span><h2>Pago</h2></div>
@@ -432,8 +474,15 @@ function Checkout({
               </div>
             ))}
           </div>
+          <div className="summary-breakdown">
+            <div><span>Subtotal productos</span><strong>{money(subtotal)}</strong></div>
+            <div><span>Envío</span><strong>{costoEnvio === 0 ? "Gratis" : money(costoEnvio)}</strong></div>
+          </div>
           <div className="summary-total"><span>Total</span><strong>{money(total)}</strong></div>
-          <p className="delivery-note"><Clock3 size={15} /> Preparado fresco para entrega</p>
+          <p className="delivery-note">
+            <Clock3 size={15} />
+            {tipoEntrega === "RETIRO" ? "Retiro en tienda, Ñuñoa" : "Preparado fresco para despacho"}
+          </p>
         </aside>
       </div>
     </main>
@@ -449,7 +498,14 @@ const emptyProduct = {
   imagen: "",
   tag: "",
 };
-const orderStatuses = ["Pendiente", "Preparando", "Listo", "Entregado"];
+const orderStatuses = ["PENDIENTE", "EN_PREPARACION", "LISTO_RETIRO", "ENTREGADO", "CANCELADO"];
+const orderStatusLabels = {
+  PENDIENTE: "Pendiente",
+  EN_PREPARACION: "En preparación",
+  LISTO_RETIRO: "Listo para retiro",
+  ENTREGADO: "Entregado",
+  CANCELADO: "Cancelado",
+};
 
 function formatOrderDate(value) {
   const date = new Date(value);
@@ -461,24 +517,52 @@ function formatOrderDate(value) {
       }).format(date);
 }
 
-function Admin({ onLogout }) {
+function Admin({ user, onUserUpdated, onLogout }) {
   const [section, setSection] = useState("Productos");
   const [products, setProducts] = useState([]);
   const [orders, setOrders] = useState([]);
+  const [auditEntries, setAuditEntries] = useState([]);
   const [productsLoading, setProductsLoading] = useState(true);
   const [ordersLoading, setOrdersLoading] = useState(false);
+  const [auditLoading, setAuditLoading] = useState(false);
   const [productsError, setProductsError] = useState("");
   const [ordersError, setOrdersError] = useState("");
+  const [auditError, setAuditError] = useState("");
   const [productReload, setProductReload] = useState(0);
   const [orderReload, setOrderReload] = useState(0);
+  const [auditReload, setAuditReload] = useState(0);
   const [editingProduct, setEditingProduct] = useState(null);
   const [productFormOpen, setProductFormOpen] = useState(false);
   const [productForm, setProductForm] = useState(emptyProduct);
   const [formError, setFormError] = useState("");
   const [savingProduct, setSavingProduct] = useState(false);
+  const [togglingProducts, setTogglingProducts] = useState({});
   const [updatingOrders, setUpdatingOrders] = useState({});
   const [deletingOrders, setDeletingOrders] = useState({});
   const [selectedReceipt, setSelectedReceipt] = useState(null);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [accountDialog, setAccountDialog] = useState(null);
+  const accountMenuRef = useRef(null);
+
+  useEffect(() => {
+    if (!accountMenuOpen) return undefined;
+
+    const closeOnOutsideClick = (event) => {
+      if (!accountMenuRef.current?.contains(event.target)) {
+        setAccountMenuOpen(false);
+      }
+    };
+    const closeOnEscape = (event) => {
+      if (event.key === "Escape") setAccountMenuOpen(false);
+    };
+
+    document.addEventListener("mousedown", closeOnOutsideClick);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("mousedown", closeOnOutsideClick);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [accountMenuOpen]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -488,7 +572,7 @@ function Admin({ onLogout }) {
       setProductsLoading(true);
       setProductsError("");
       try {
-        const response = await api.get("/api/productos", { signal: controller.signal });
+        const response = await api.get("/api/products", { signal: controller.signal });
         if (active) setProducts(response.data);
       } catch (error) {
         if (active) {
@@ -534,6 +618,33 @@ function Admin({ onLogout }) {
       controller.abort();
     };
   }, [section, orderReload]);
+
+  useEffect(() => {
+    if (section !== "Auditoría") return undefined;
+
+    const controller = new AbortController();
+    let active = true;
+    const loadAudit = async () => {
+      setAuditLoading(true);
+      setAuditError("");
+      try {
+        const response = await api.get("/api/audit", { signal: controller.signal });
+        if (active) setAuditEntries(response.data);
+      } catch (error) {
+        if (active) {
+          setAuditError(error.response?.data?.message || "No se pudo cargar la auditoría.");
+        }
+      } finally {
+        if (active) setAuditLoading(false);
+      }
+    };
+
+    loadAudit();
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [section, auditReload]);
 
   const openNewProductForm = () => {
     setEditingProduct(null);
@@ -592,14 +703,14 @@ function Admin({ onLogout }) {
     setFormError("");
     try {
       if (editingProduct) {
-        const response = await api.put(`/api/productos/${editingProduct.id}`, payload);
+        const response = await api.put(`/api/products/${editingProduct.id}`, payload);
         setProducts((current) =>
           current.map((product) =>
             product.id === editingProduct.id ? response.data : product,
           ),
         );
       } else {
-        const response = await api.post("/api/productos", payload);
+        const response = await api.post("/api/products", payload);
         setProducts((current) => [response.data, ...current]);
       }
       setEditingProduct(null);
@@ -613,21 +724,47 @@ function Admin({ onLogout }) {
     }
   };
 
-  const deleteProduct = async (product) => {
-    if (!window.confirm(`¿Eliminar "${product.nombre}"?`)) return;
+  const toggleProduct = async (product) => {
+    const activo = !product.activo;
+    if (
+      !activo &&
+      !window.confirm(`¿Descontinuar "${product.nombre}"? Se conservará en pedidos anteriores.`)
+    ) return;
+
     setProductsError("");
+    setTogglingProducts((current) => ({ ...current, [product.id]: true }));
+    setProducts((current) =>
+      current.map((item) => item.id === product.id ? { ...item, activo } : item),
+    );
     try {
-      await api.delete(`/api/productos/${product.id}`);
-      setProducts((current) => current.filter((item) => item.id !== product.id));
-    } catch (error) {
-      setProductsError(
-        error.response?.data?.message || "No se pudo eliminar el producto.",
+      const { data } = await api.patch(`/api/products/${product.id}/toggle`);
+      setProducts((current) =>
+        current.map((item) => item.id === product.id ? { ...item, activo: data.activo } : item),
       );
+    } catch (error) {
+      setProducts((current) =>
+        current.map((item) => item.id === product.id ? { ...item, activo: product.activo } : item),
+      );
+      setProductsError(
+        error.response?.data?.message || "No se pudo cambiar el estado del producto.",
+      );
+    } finally {
+      setTogglingProducts((current) => ({ ...current, [product.id]: false }));
     }
   };
 
   const updateOrderStatus = async (order, estado) => {
     const previousStatus = order.estado;
+    if (
+      estado === "CANCELADO" &&
+      previousStatus !== "CANCELADO" &&
+      !window.confirm(
+        "¿Cancelar este pedido? Las cantidades reservadas se reintegrarán automáticamente al stock de Producto.",
+      )
+    ) {
+      return;
+    }
+
     setOrdersError("");
     setUpdatingOrders((current) => ({ ...current, [order.id_pedido]: true }));
     setOrders((current) =>
@@ -636,7 +773,10 @@ function Admin({ onLogout }) {
       ),
     );
     try {
-      await api.put(`/api/pedidos/${order.id_pedido}/estado`, { estado });
+      await api.patch(`/api/orders/${order.id_pedido}/status`, { estado });
+      if (estado === "CANCELADO") {
+        setProductReload((current) => current + 1);
+      }
     } catch (error) {
       setOrders((current) =>
         current.map((item) =>
@@ -675,6 +815,8 @@ function Admin({ onLogout }) {
       id_pedido: order.id_pedido,
       numero_boleta: order.numero_boleta,
       fecha: order.fecha,
+      tipo_entrega: order.tipo_entrega,
+      costo_envio: order.costo_envio,
       total: order.total,
       cliente: {
         nombre: order.nombre_cliente,
@@ -698,22 +840,67 @@ function Admin({ onLogout }) {
           <p>Gestiona productos y pedidos de Cestino.</p>
         </div>
         <div className="admin-actions">
-          <div className="admin-user"><CircleUserRound size={18} /><span>Administrador</span></div>
+          <div className="admin-account-wrap" ref={accountMenuRef}>
+            <button
+              className="admin-user"
+              type="button"
+              aria-haspopup="menu"
+              aria-expanded={accountMenuOpen}
+              onClick={() => setAccountMenuOpen((open) => !open)}
+            >
+              <CircleUserRound size={18} />
+              <span>{user.nombre}</span>
+              <ChevronDown size={14} />
+            </button>
+            {accountMenuOpen && (
+              <div className="admin-account-menu" role="menu">
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setAccountMenuOpen(false);
+                    setAccountDialog("profile");
+                  }}
+                >
+                  Modificar perfil
+                </button>
+                {user.rol === "ADMIN" && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setAccountMenuOpen(false);
+                      setAccountDialog("users");
+                    }}
+                  >
+                    Administrar usuarios
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
           <button className="outline-button small-outline" onClick={onLogout}><LogOut size={14} /> Cerrar sesión</button>
         </div>
       </div>
       <div className="admin-tabs" role="tablist" aria-label="Secciones de administración">
-        {["Productos", "Pedidos"].map((item) => (
+        {["Productos", "Pedidos", "Auditoría"].map((item) => (
           <button
             key={item}
-            id={`admin-tab-${item.toLowerCase()}`}
+            id={`admin-tab-${item === "Auditoría" ? "auditoria" : item.toLowerCase()}`}
             className={section === item ? "admin-tab active" : "admin-tab"}
             role="tab"
             aria-selected={section === item}
-            aria-controls={`admin-panel-${item.toLowerCase()}`}
+            aria-controls={`admin-panel-${item === "Auditoría" ? "auditoria" : item.toLowerCase()}`}
             onClick={() => setSection(item)}
           >
-            {item}<span>{item === "Productos" ? products.length : orders.length}</span>
+            {item}
+            <span>
+              {item === "Productos"
+                ? products.length
+                : item === "Pedidos"
+                  ? orders.length
+                  : auditEntries.length}
+            </span>
           </button>
         ))}
       </div>
@@ -743,18 +930,38 @@ function Admin({ onLogout }) {
           ) : (
             <div className="table-scroll">
               <table>
-                <thead><tr><th>Producto</th><th>Categoría</th><th>Precio</th><th>Stock</th><th>Acciones</th></tr></thead>
+                <thead><tr><th>Producto</th><th>Categoría</th><th>Precio</th><th>Stock</th><th>Estado</th><th>Acciones</th></tr></thead>
                 <tbody>
                   {products.map((product) => (
                     <tr key={product.id}>
                       <td><div className="table-product"><img src={product.imagen || "/images/sourdough.svg"} alt="" /><strong>{product.nombre}</strong></div></td>
                       <td>{product.categoria || "—"}</td>
                       <td>{money(product.precio)}</td>
-                      <td>{product.stock}</td>
+                      <td>
+                        <span className={product.stock <= 3 ? "stock-critical" : ""}>
+                          {product.stock}
+                          {product.stock <= 3 && <small>Stock crítico</small>}
+                        </span>
+                      </td>
+                      <td>
+                        <span className={product.activo ? "product-state active" : "product-state inactive"}>
+                          {product.activo ? "Activo" : "Descontinuado"}
+                        </span>
+                      </td>
                       <td>
                         <div className="product-actions">
                           <button className="save-button" onClick={() => openEditProductForm(product)}>Editar</button>
-                          <button className="delete-button" onClick={() => deleteProduct(product)}>Eliminar</button>
+                          <button
+                            className={product.activo ? "delete-button" : "save-button"}
+                            disabled={Boolean(togglingProducts[product.id])}
+                            onClick={() => toggleProduct(product)}
+                          >
+                            {togglingProducts[product.id]
+                              ? "Actualizando..."
+                              : product.activo
+                                ? "Desactivar"
+                                : "Activar"}
+                          </button>
                         </div>
                       </td>
                     </tr>
@@ -764,7 +971,7 @@ function Admin({ onLogout }) {
             </div>
           )}
         </section>
-      ) : (
+      ) : section === "Pedidos" ? (
         <section
           className="admin-panel"
           id="admin-panel-pedidos"
@@ -796,19 +1003,37 @@ function Admin({ onLogout }) {
                         <td><strong>#{order.id_pedido}</strong></td>
                         <td>{order.nombre_cliente}</td>
                         <td>{order.email}</td>
-                        <td>{`${order.calle} ${order.numero}, ${order.comuna}`}</td>
+                        <td>
+                          <span className="order-delivery-type">
+                            {order.tipo_entrega === "RETIRO" ? "Retiro" : "Despacho"}
+                          </span>
+                          {order.tipo_entrega === "DESPACHO" && (
+                            <span className="order-delivery-address">
+                              {`${order.calle} ${order.numero}, ${order.comuna}`}
+                            </span>
+                          )}
+                        </td>
                         <td>{order.telefono}</td>
                         <td>{formatOrderDate(order.fecha)}</td>
                         <td>{money(order.total)}</td>
                         <td>
                           <select
                             className="status-select"
+                            data-status={order.estado}
                             aria-label={`Estado del pedido ${order.id_pedido}`}
                             value={order.estado}
-                            disabled={Boolean(updatingOrders[order.id_pedido] || deletingOrders[order.id_pedido])}
+                            disabled={Boolean(
+                              updatingOrders[order.id_pedido] ||
+                              deletingOrders[order.id_pedido] ||
+                              order.estado === "CANCELADO"
+                            )}
                             onChange={(event) => updateOrderStatus(order, event.target.value)}
                           >
-                            {statuses.map((status) => <option key={status} value={status}>{status}</option>)}
+                            {statuses.map((status) => (
+                              <option key={status} value={status}>
+                                {orderStatusLabels[status] || status}
+                              </option>
+                            ))}
                           </select>
                         </td>
                         <td className="acciones">
@@ -832,6 +1057,44 @@ function Admin({ onLogout }) {
                       </tr>
                     );
                   })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      ) : (
+        <section
+          className="admin-panel"
+          id="admin-panel-auditoria"
+          role="tabpanel"
+          aria-labelledby="admin-tab-auditoria"
+        >
+          <div className="panel-heading">
+            <div><h2>Auditoría</h2><p>Registro cronológico de cambios en el sistema.</p></div>
+            <button className="outline-button small-outline" onClick={() => setAuditReload((current) => current + 1)}>
+              Actualizar
+            </button>
+          </div>
+          {auditError && <p className="admin-error" role="alert">{auditError}</p>}
+          {auditLoading ? (
+            <p className="admin-empty" role="status">Cargando auditoría...</p>
+          ) : auditEntries.length === 0 && !auditError ? (
+            <p className="admin-empty">Aún no hay movimientos registrados.</p>
+          ) : (
+            <div className="table-scroll">
+              <table className="audit-table">
+                <thead>
+                  <tr><th>Fecha</th><th>Usuario</th><th>Acción</th><th>Detalle</th></tr>
+                </thead>
+                <tbody>
+                  {auditEntries.map((entry) => (
+                    <tr key={entry.id_auditoria}>
+                      <td>{formatOrderDate(entry.fecha)}</td>
+                      <td>{entry.usuario || entry.email || "Usuario no disponible"}</td>
+                      <td><span className="audit-action">{entry.accion}</span></td>
+                      <td>{entry.detalle || "—"}</td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>
@@ -898,6 +1161,16 @@ function Admin({ onLogout }) {
           />
         </section>
       </div>
+    )}
+    {accountDialog === "profile" && (
+      <ProfileDialog
+        user={user}
+        onClose={() => setAccountDialog(null)}
+        onUserUpdated={onUserUpdated}
+      />
+    )}
+    {accountDialog === "users" && user.rol === "ADMIN" && (
+      <UsersDialog currentUser={user} onClose={() => setAccountDialog(null)} />
     )}
     </>
   );
@@ -970,6 +1243,10 @@ function ElectronicReceipt({
   modal = false,
 }) {
   const { cliente, productos } = receipt;
+  const subtotalProductos = productos.reduce(
+    (sum, producto) => sum + producto.subtotal,
+    0,
+  );
 
   return (
     <main className={modal ? "receipt-page receipt-page-modal" : "receipt-page"}>
@@ -980,10 +1257,15 @@ function ElectronicReceipt({
           <h1>Boleta Electrónica</h1>
           <p>Gracias por tu compra</p>
           <div className="receipt-number">
-            <span>Número de boleta</span>
-            <strong>{receipt.numero_boleta}</strong>
+            <span>{receipt.numero_boleta ? "Número de boleta" : "Número de pedido"}</span>
+            <strong>{receipt.numero_boleta || `#${receipt.id_pedido}`}</strong>
           </div>
           <span className="receipt-date">{formatOrderDate(receipt.fecha)}</span>
+          {receipt.tipo_entrega && (
+            <span className="receipt-delivery-type">
+              {receipt.tipo_entrega === "RETIRO" ? "Retiro en tienda" : "Despacho"}
+            </span>
+          )}
         </header>
 
         <section className="receipt-customer" aria-labelledby="receipt-customer-heading">
@@ -991,7 +1273,11 @@ function ElectronicReceipt({
           <strong>{cliente.nombre}</strong>
           <span>{cliente.email}</span>
           <span>{cliente.telefono}</span>
-          <span>{cliente.calle} {cliente.numero}, {cliente.comuna}</span>
+          {receipt.tipo_entrega === "RETIRO" ? (
+            <span>Retiro en tienda, Ñuñoa</span>
+          ) : (
+            <span>{cliente.calle} {cliente.numero}, {cliente.comuna}</span>
+          )}
         </section>
 
         <section className="receipt-details" aria-labelledby="receipt-details-heading">
@@ -1018,7 +1304,17 @@ function ElectronicReceipt({
               </tbody>
               <tfoot>
                 <tr>
-                  <th colSpan="3" scope="row">Total</th>
+                  <th colSpan="3" scope="row">Subtotal productos</th>
+                  <td>{money(subtotalProductos)}</td>
+                </tr>
+                {receipt.costo_envio !== undefined && (
+                  <tr>
+                    <th colSpan="3" scope="row">Envío</th>
+                    <td>{Number(receipt.costo_envio) === 0 ? "Gratis" : money(receipt.costo_envio)}</td>
+                  </tr>
+                )}
+                <tr>
+                  <th colSpan="3" scope="row">Total pagado</th>
                   <td>{money(receipt.total)}</td>
                 </tr>
               </tfoot>
@@ -1039,6 +1335,209 @@ function ElectronicReceipt({
   );
 }
 
+function OrderTrackingDialog({ onClose }) {
+  const [numeroPedido, setNumeroPedido] = useState("");
+  const [email, setEmail] = useState("");
+  const [query, setQuery] = useState(null);
+  const [order, setOrder] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState("");
+  const [updatedAt, setUpdatedAt] = useState(null);
+  const [showReceipt, setShowReceipt] = useState(false);
+
+  const refreshOrder = async (orderQuery, silent = false) => {
+    if (silent) setRefreshing(true);
+    else setLoading(true);
+    setError("");
+    try {
+      const { data } = await api.post("/api/orders/track", orderQuery, { skipAuth: true });
+      setOrder(data);
+      setUpdatedAt(new Date());
+    } catch (requestError) {
+      setError(
+        requestError.response?.data?.message || "No se pudo consultar el pedido.",
+      );
+    } finally {
+      if (silent) setRefreshing(false);
+      else setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!query) return undefined;
+    let active = true;
+    const timer = window.setInterval(async () => {
+      try {
+        const { data } = await api.post("/api/orders/track", query, { skipAuth: true });
+        if (active) {
+          setOrder(data);
+          setUpdatedAt(new Date());
+          setError("");
+        }
+      } catch (requestError) {
+        if (active) {
+          setError(
+            requestError.response?.data?.message || "No se pudo actualizar el seguimiento.",
+          );
+        }
+      }
+    }, 30000);
+
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [query]);
+
+  const submit = async (event) => {
+    event.preventDefault();
+    const nextQuery = {
+      numeroPedido: numeroPedido.trim(),
+      email: email.trim(),
+    };
+    setQuery(nextQuery);
+    setOrder(null);
+    setShowReceipt(false);
+    await refreshOrder(nextQuery);
+  };
+
+  const activeStage = order ? orderStatuses.indexOf(order.estado) : -1;
+
+  return (
+    <div
+      className={`order-tracking-backdrop${showReceipt ? " order-tracking-receipt-view" : ""}`}
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <section
+        className={`order-tracking-dialog${showReceipt ? " order-tracking-dialog-receipt" : ""}`}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="order-tracking-title"
+      >
+        {showReceipt && order ? (
+          <ElectronicReceipt
+            receipt={order}
+            onHome={() => setShowReceipt(false)}
+            closeLabel="Volver al seguimiento"
+            modal
+          />
+        ) : (
+          <>
+            <header className="order-tracking-heading">
+              <div>
+                <span className="eyebrow">Cestino Masa Madre</span>
+                <h2 id="order-tracking-title">Seguimiento de pedido</h2>
+                <p>Consulta el estado con el número de pedido y el correo usado en la compra.</p>
+              </div>
+              <button className="icon-button" type="button" aria-label="Cerrar seguimiento" onClick={onClose}>
+                <X size={18} />
+              </button>
+            </header>
+
+            <form className="order-tracking-form" onSubmit={submit}>
+              <label className="field">
+                <span>N° de pedido o boleta</span>
+                <input
+                  type="text"
+                  required
+                  maxLength={100}
+                  autoComplete="off"
+                  value={numeroPedido}
+                  onChange={(event) => {
+                    setNumeroPedido(event.target.value);
+                    setQuery(null);
+                    setOrder(null);
+                    setError("");
+                  }}
+                />
+              </label>
+              <label className="field">
+                <span>Correo electrónico de compra</span>
+                <input
+                  type="email"
+                  required
+                  maxLength={100}
+                  autoComplete="email"
+                  value={email}
+                  onChange={(event) => {
+                    setEmail(event.target.value);
+                    setQuery(null);
+                    setOrder(null);
+                    setError("");
+                  }}
+                />
+              </label>
+              {error && <p className="admin-error" role="alert">{error}</p>}
+              <button className="primary-button full-button" type="submit" disabled={loading}>
+                {loading ? "Consultando..." : "Consultar pedido"}
+              </button>
+            </form>
+
+            {order && (
+              <section className="order-tracking-result" aria-live="polite">
+                <div className="tracking-result-heading">
+                  <div>
+                    <span className="eyebrow">Pedido #{order.id_pedido}</span>
+                    <h3>{orderStatusLabels[order.estado] || order.estado}</h3>
+                  </div>
+                  <button
+                    className="outline-button tracking-refresh-button"
+                    type="button"
+                    disabled={refreshing}
+                    onClick={() => refreshOrder(query, true)}
+                  >
+                    {refreshing ? "Actualizando..." : "Actualizar estado"}
+                  </button>
+                </div>
+                {order.estado === "CANCELADO" ? (
+                  <p className="tracking-cancelled">Este pedido fue cancelado.</p>
+                ) : (
+                  <ol className="tracking-progress" aria-label="Etapas del pedido">
+                    {orderStatuses.slice(0, 4).map((stage, index) => (
+                      <li
+                        key={stage}
+                        className={index <= activeStage ? "tracking-stage completed" : "tracking-stage"}
+                      >
+                        <span className="tracking-stage-marker">{String(index + 1).padStart(2, "0")}</span>
+                        <span>{orderStatusLabels[stage]}</span>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+                <dl className="tracking-order-meta">
+                  <div><dt>Entrega</dt><dd>{order.tipo_entrega === "RETIRO" ? "Retiro en tienda" : "Despacho"}</dd></div>
+                  <div><dt>Total</dt><dd>{money(order.total)}</dd></div>
+                  <div><dt>Productos</dt><dd>{order.productos.length}</dd></div>
+                  {updatedAt && <div><dt>Actualizado</dt><dd>{updatedAt.toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit" })}</dd></div>}
+                </dl>
+                <ul className="tracking-products">
+                  {order.productos.map((product) => (
+                    <li key={product.id_producto}>
+                      <span>{product.cantidad} × {product.nombre}</span>
+                      <strong>{money(product.subtotal)}</strong>
+                    </li>
+                  ))}
+                </ul>
+                <button
+                  className="outline-button full-button"
+                  type="button"
+                  onClick={() => setShowReceipt(true)}
+                >
+                  Ver / imprimir comprobante
+                </button>
+                <p className="tracking-poll-note">El estado se actualiza automáticamente cada 30 segundos.</p>
+              </section>
+            )}
+          </>
+        )}
+      </section>
+    </div>
+  );
+}
+
 function Storefront() {
   const [products, setProducts] = useState([]);
   const [productsLoading, setProductsLoading] = useState(true);
@@ -1053,6 +1552,7 @@ function Storefront() {
   const [boletaData, setBoletaData] = useState(null);
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
   const [paymentError, setPaymentError] = useState("");
+  const [trackingOpen, setTrackingOpen] = useState(false);
   const [notice, setNotice] = useState("");
   const [noticeIsError, setNoticeIsError] = useState(false);
 
@@ -1119,7 +1619,7 @@ function Storefront() {
     );
   };
 
-  const startPayment = async (customerDetails) => {
+  const startPayment = async (customerDetails, tipoEntrega) => {
     const cliente = {
       nombre: customerDetails.nombre.trim(),
       email: customerDetails.email.trim(),
@@ -1132,18 +1632,24 @@ function Storefront() {
       !cliente.nombre ||
       !cliente.email ||
       !cliente.telefono ||
-      !cliente.calle ||
-      !cliente.numero ||
-      !metropolitanCommunes.includes(cliente.comuna) ||
+      (tipoEntrega === "DESPACHO" &&
+        (!cliente.calle ||
+          !cliente.numero ||
+          !metropolitanCommunes.includes(cliente.comuna))) ||
       !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cliente.email)
     ) {
-      setNotice("Completa todos los datos y selecciona una comuna de la Región Metropolitana.");
+      setNotice(
+        tipoEntrega === "DESPACHO"
+          ? "Completa tus datos y la dirección de despacho."
+          : "Completa tus datos de contacto.",
+      );
       setNoticeIsError(true);
       return;
     }
 
     const payload = {
       cliente,
+      tipo_entrega: tipoEntrega,
       carrito: cart.map((item) => ({
         id_producto: item.id,
         cantidad: item.cantidad,
@@ -1155,7 +1661,7 @@ function Storefront() {
     setNoticeIsError(false);
 
     try {
-      const response = await api.post("/api/pedidos", payload);
+      const response = await api.post("/api/orders", payload);
       if (response.status !== 200 && response.status !== 201) {
         throw new Error("El servidor no pudo crear el pedido.");
       }
@@ -1163,7 +1669,10 @@ function Storefront() {
         throw new Error("El servidor no devolvió un identificador de pedido válido.");
       }
 
-      const total = cart.reduce((sum, item) => sum + item.precio * item.cantidad, 0);
+      if (!Number.isSafeInteger(response.data.total) || response.data.total < 0) {
+        throw new Error("El servidor no devolvió un total válido para el pedido.");
+      }
+      const total = response.data.total;
       setPendingOrder({ id: response.data.id_pedido, total });
       setPaymentError("");
       setPaymentModalOpen(true);
@@ -1245,7 +1754,13 @@ function Storefront() {
       ) : (
         <>
           <div className="announcement"><span>Horneamos cada mañana en Santiago</span><span>Pedidos hasta las 18:00 <ArrowRight size={13} /></span></div>
-          <Header view={view} cartCount={cartCount} onNavigate={navigate} onOpenCart={() => setCartOpen(true)} />
+          <Header
+            view={view}
+            cartCount={cartCount}
+            onNavigate={navigate}
+            onOpenCart={() => setCartOpen(true)}
+            onOpenTracking={() => setTrackingOpen(true)}
+          />
           {view === "catalog" && (
             <Catalog
               products={products}
@@ -1296,6 +1811,7 @@ function Storefront() {
               onClose={closePaymentModal}
             />
           )}
+          {trackingOpen && <OrderTrackingDialog onClose={() => setTrackingOpen(false)} />}
         </>
       )}
     </div>
@@ -1307,44 +1823,208 @@ const tokenStorageKey = "cestino_admin_token";
 function AdminLogin({ onLogin, onExit, error, submitting }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [recoveryStep, setRecoveryStep] = useState(0);
+  const [recoveryEmail, setRecoveryEmail] = useState("");
+  const [securityQuestion, setSecurityQuestion] = useState("");
+  const [securityAnswer, setSecurityAnswer] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [recoveryError, setRecoveryError] = useState("");
+  const [recoverySuccess, setRecoverySuccess] = useState("");
+  const [recovering, setRecovering] = useState(false);
 
   const submit = (event) => {
     event.preventDefault();
     onLogin(email, password);
   };
 
+  const openRecovery = (event) => {
+    event.preventDefault();
+    setRecoveryEmail(email);
+    setRecoveryError("");
+    setRecoverySuccess("");
+    setSecurityQuestion("");
+    setSecurityAnswer("");
+    setNewPassword("");
+    setConfirmPassword("");
+    setRecoveryStep(1);
+  };
+
+  const submitRecovery = async (event) => {
+    event.preventDefault();
+    setRecovering(true);
+    setRecoveryError("");
+    try {
+      if (recoveryStep === 1) {
+        const { data } = await api.post("/api/auth/recover/question", {
+          email: recoveryEmail,
+        });
+        setSecurityQuestion(data.pregunta_seguridad);
+        setRecoveryStep(2);
+      } else {
+        if (!isValidPassword(newPassword)) {
+          setRecoveryError("La nueva contraseña no cumple todos los requisitos.");
+          return;
+        }
+        if (newPassword !== confirmPassword) {
+          setRecoveryError("Las contraseñas no coinciden.");
+          return;
+        }
+        await api.post("/api/auth/recover/reset", {
+          email: recoveryEmail,
+          respuesta_seguridad: securityAnswer,
+          newPassword,
+          confirmPassword,
+        });
+        setEmail(recoveryEmail);
+        setPassword("");
+        setRecoveryStep(0);
+        setRecoverySuccess("Contraseña restablecida. Inicia sesión con la nueva contraseña.");
+        setSecurityAnswer("");
+        setNewPassword("");
+        setConfirmPassword("");
+      }
+    } catch (requestError) {
+      setRecoveryError(
+        requestError.response?.data?.message || "No se pudo completar la recuperación.",
+      );
+    } finally {
+      setRecovering(false);
+    }
+  };
+
   return (
     <main className="admin-login-page">
-      <form className="admin-login-card" onSubmit={submit}>
+      <form
+        className="admin-login-card"
+        onSubmit={recoveryStep === 0 ? submit : submitRecovery}
+      >
         <span className="eyebrow">Acceso restringido</span>
-        <h1>Administración</h1>
-        <p>Inicia sesión con las credenciales autorizadas para continuar.</p>
-        <label className="field">
-          <span>Correo electrónico</span>
-          <input
-            type="email"
-            autoComplete="username"
-            required
-            maxLength={254}
-            value={email}
-            onChange={(event) => setEmail(event.target.value)}
-          />
-        </label>
-        <label className="field">
-          <span>Contraseña</span>
-          <input
-            type="password"
-            autoComplete="current-password"
-            required
-            maxLength={128}
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-          />
-        </label>
-        {error && <p className="admin-login-error" role="alert">{error}</p>}
-        <button className="primary-button full-button" type="submit" disabled={submitting}>
-          {submitting ? "Validando..." : "Iniciar sesión"}
-        </button>
+        <h1>{recoveryStep === 0 ? "Administración" : "Recuperar acceso"}</h1>
+        {recoveryStep === 0 ? (
+          <>
+            <p>Inicia sesión con las credenciales autorizadas para continuar.</p>
+            <label className="field">
+              <span>Correo electrónico</span>
+              <input
+                type="email"
+                autoComplete="username"
+                required
+                maxLength={254}
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+              />
+            </label>
+            <label className="field">
+              <span>Contraseña</span>
+              <input
+                type="password"
+                autoComplete="current-password"
+                required
+                maxLength={128}
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+              />
+            </label>
+            {error && !recoverySuccess && <p className="admin-login-error" role="alert">{error}</p>}
+            {recoverySuccess && <p className="form-success" role="status">{recoverySuccess}</p>}
+            <button className="primary-button full-button" type="submit" disabled={submitting}>
+              {submitting ? "Validando..." : "Iniciar sesión"}
+            </button>
+            <a className="forgot-password-link" href="#recover" onClick={openRecovery}>
+              ¿Olvidaste tu contraseña?
+            </a>
+          </>
+        ) : (
+          <>
+            <p>
+              {recoveryStep === 1
+                ? "Ingresa el correo de tu cuenta para cargar su pregunta de seguridad."
+                : "Responde la pregunta y define una nueva contraseña."}
+            </p>
+            {recoveryStep === 1 ? (
+              <label className="field">
+                <span>Correo electrónico</span>
+                <input
+                  type="email"
+                  autoComplete="email"
+                  required
+                  maxLength={254}
+                  value={recoveryEmail}
+                  onChange={(event) => setRecoveryEmail(event.target.value)}
+                />
+              </label>
+            ) : (
+              <>
+                <label className="field">
+                  <span>Correo electrónico</span>
+                  <input type="email" value={recoveryEmail} readOnly />
+                </label>
+                <div className="security-question">{securityQuestion}</div>
+                <label className="field">
+                  <span>Respuesta de seguridad</span>
+                  <input
+                    type="password"
+                    autoComplete="off"
+                    required
+                    maxLength={72}
+                    value={securityAnswer}
+                    onChange={(event) => setSecurityAnswer(event.target.value)}
+                  />
+                </label>
+                <label className="field">
+                  <span>Nueva contraseña</span>
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    required
+                    value={newPassword}
+                    onChange={(event) => setNewPassword(event.target.value)}
+                  />
+                </label>
+                <label className="field">
+                  <span>Confirmar nueva contraseña</span>
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    required
+                    value={confirmPassword}
+                    onChange={(event) => setConfirmPassword(event.target.value)}
+                  />
+                </label>
+                <PasswordRequirements password={newPassword} confirmation={confirmPassword} />
+              </>
+            )}
+            {recoveryError && <p className="admin-login-error" role="alert">{recoveryError}</p>}
+            <div className="product-form-actions">
+              <button
+                type="button"
+                className="outline-button"
+                onClick={() => {
+                  setRecoveryError("");
+                  if (recoveryStep === 1) {
+                    setRecoveryStep(0);
+                  } else {
+                    setSecurityQuestion("");
+                    setSecurityAnswer("");
+                    setNewPassword("");
+                    setConfirmPassword("");
+                    setRecoveryStep(1);
+                  }
+                }}
+              >
+                {recoveryStep === 1 ? "Volver al inicio" : "Cambiar correo"}
+              </button>
+              <button className="primary-button" type="submit" disabled={recovering}>
+                {recovering
+                  ? "Procesando..."
+                  : recoveryStep === 1
+                    ? "Cargar pregunta"
+                    : "Restablecer contraseña"}
+              </button>
+            </div>
+          </>
+        )}
         <a
           className="admin-back-link"
           href="/"
@@ -1362,6 +2042,7 @@ function AdminLogin({ onLogin, onExit, error, submitting }) {
 
 export function AdminApp({ onExit }) {
   const [token, setToken] = useState(() => localStorage.getItem(tokenStorageKey));
+  const [user, setUser] = useState(null);
   const [authenticated, setAuthenticated] = useState(false);
   const [validating, setValidating] = useState(Boolean(token));
   const [submitting, setSubmitting] = useState(false);
@@ -1370,6 +2051,7 @@ export function AdminApp({ onExit }) {
   useEffect(() => {
     if (!token) {
       setAuthenticated(false);
+      setUser(null);
       setValidating(false);
       return undefined;
     }
@@ -1381,11 +2063,13 @@ export function AdminApp({ onExit }) {
       .then((result) => {
         if (active) {
           setAuthenticated(true);
+          setUser(result.data.user);
           setError("");
           expirationTimer = window.setTimeout(() => {
             localStorage.removeItem(tokenStorageKey);
             setToken(null);
             setAuthenticated(false);
+            setUser(null);
             setError("La sesión expiró. Inicia sesión nuevamente.");
           }, Math.max(result.data.user.expiresAt - Date.now(), 0));
         }
@@ -1417,6 +2101,7 @@ export function AdminApp({ onExit }) {
     try {
       const response = await api.post("/api/auth/login", { email, password });
       localStorage.setItem(tokenStorageKey, response.data.token);
+      setUser(response.data.user);
       setToken(response.data.token);
     } catch (requestError) {
       setError(
@@ -1431,9 +2116,18 @@ export function AdminApp({ onExit }) {
   const logout = () => {
     localStorage.removeItem(tokenStorageKey);
     setToken(null);
+    setUser(null);
     setAuthenticated(false);
     setError("");
     onExit();
+  };
+
+  const updateAccount = (result) => {
+    if (result.token) {
+      localStorage.setItem(tokenStorageKey, result.token);
+      setToken(result.token);
+    }
+    setUser(result.user);
   };
 
   if (validating) {
@@ -1444,7 +2138,7 @@ export function AdminApp({ onExit }) {
     return <AdminLogin onLogin={login} onExit={onExit} error={error} submitting={submitting} />;
   }
 
-  return <Admin onLogout={logout} />;
+  return <Admin user={user} onUserUpdated={updateAccount} onLogout={logout} />;
 }
 
 function isAdminRoute() {

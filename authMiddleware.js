@@ -1,7 +1,11 @@
 import "dotenv/config";
 import jwt from "jsonwebtoken";
+import pool from "./db.js";
+import { publicUser } from "./authUtils.js";
 
-export default function authenticateToken(request, response, next) {
+const userRoles = new Set(["ADMIN", "OPERADOR"]);
+
+export default async function authenticateToken(request, response, next) {
   const authorization = request.get("authorization");
   const [scheme, token, ...extraParts] = authorization?.split(" ") ?? [];
 
@@ -18,14 +22,32 @@ export default function authenticateToken(request, response, next) {
 
     if (
       typeof payload === "string" ||
-      payload.role !== "admin" ||
-      typeof payload.sub !== "string" ||
+      !Number.isSafeInteger(payload.id) ||
+      payload.id < 1 ||
+      typeof payload.nombre !== "string" ||
+      typeof payload.email !== "string" ||
+      !userRoles.has(payload.rol) ||
       typeof payload.exp !== "number"
     ) {
-      return response.status(403).json({ message: "El token no concede acceso administrativo." });
+      return response.status(401).json({ message: "El token no contiene una identidad válida." });
     }
 
-    request.auth = { email: payload.sub, role: payload.role, expiresAt: payload.exp * 1000 };
+    const [users] = await pool.execute(
+      `SELECT id_usuario, nombre, email, rol, activo
+      FROM Usuario
+      WHERE id_usuario = ?
+      LIMIT 1`,
+      [payload.id],
+    );
+    const user = users[0];
+    if (!user || !user.activo) {
+      return response.status(401).json({ message: "La cuenta está inactiva o ya no existe." });
+    }
+
+    request.user = {
+      ...publicUser(user),
+      expiresAt: payload.exp * 1000,
+    };
     return next();
   } catch (error) {
     if (error instanceof jwt.JsonWebTokenError) {
@@ -33,4 +55,11 @@ export default function authenticateToken(request, response, next) {
     }
     return next(error);
   }
+}
+
+export function requireAdmin(request, response, next) {
+  if (request.user?.rol !== "ADMIN") {
+    return response.status(403).json({ message: "Se requiere el rol ADMIN para esta operación." });
+  }
+  return next();
 }

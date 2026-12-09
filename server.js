@@ -4,20 +4,38 @@ import { rateLimit } from "express-rate-limit";
 import express from "express";
 import helmet from "helmet";
 import pool from "./db.js";
-import { login } from "./authController.js";
-import authenticateToken from "./authMiddleware.js";
+import { getAuditLog } from "./auditController.js";
+import {
+  changePassword,
+  getProfile,
+  getRecoveryQuestion,
+  login,
+  resetRecoveredPassword,
+  updateProfile,
+} from "./authController.js";
+import authenticateToken, { requireAdmin } from "./authMiddleware.js";
+import {
+  createUser,
+  listUsers,
+  resetUserPassword,
+  updateUser,
+  updateUserStatus,
+} from "./userController.js";
 import {
   cleanupAbandonedOrders,
   createOrder,
   confirmOrderPayment,
   deleteOrder,
   getAdminOrders,
+  trackOrder,
   updateOrderStatus,
 } from "./orderController.js";
 import {
   createProduct,
   deleteProduct,
+  getAdminProducts,
   getProducts,
+  toggleProduct,
   updateProduct,
 } from "./productController.js";
 
@@ -66,19 +84,55 @@ const loginLimiter = rateLimit({
   message: { message: "Demasiados intentos. Intenta de nuevo más tarde." },
 });
 
+const recoveryLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 5,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: { message: "Demasiados intentos de recuperación. Intenta de nuevo más tarde." },
+});
+
+const orderTrackingLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 60,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: { message: "Demasiadas consultas de pedidos. Intenta de nuevo más tarde." },
+});
+
 app.post("/api/auth/login", loginLimiter, login);
+app.get("/api/auth/profile", authenticateToken, getProfile);
+app.put("/api/auth/profile", authenticateToken, updateProfile);
+app.put("/api/auth/profile/password", authenticateToken, changePassword);
+app.post("/api/auth/recover/question", recoveryLimiter, getRecoveryQuestion);
+app.post("/api/auth/recover/reset", recoveryLimiter, resetRecoveredPassword);
+
+app.get("/api/users", authenticateToken, requireAdmin, listUsers);
+app.post("/api/users", authenticateToken, requireAdmin, createUser);
+app.put("/api/users/:id", authenticateToken, requireAdmin, updateUser);
+app.patch("/api/users/:id/status", authenticateToken, requireAdmin, updateUserStatus);
+app.patch("/api/users/:id/reset-password", authenticateToken, requireAdmin, resetUserPassword);
+
+app.get("/api/products", authenticateToken, getAdminProducts);
+app.post("/api/products", authenticateToken, createProduct);
+app.put("/api/products/:id", authenticateToken, updateProduct);
+app.delete("/api/products/:id", authenticateToken, deleteProduct);
+app.patch("/api/products/:id/toggle", authenticateToken, toggleProduct);
 app.get("/api/productos", getProducts);
 app.post("/api/productos", authenticateToken, createProduct);
 app.put("/api/productos/:id", authenticateToken, updateProduct);
 app.delete("/api/productos/:id", authenticateToken, deleteProduct);
+app.get("/api/audit", authenticateToken, getAuditLog);
 app.get("/api/pedidos/admin", authenticateToken, getAdminOrders);
 app.put("/api/pedidos/:id/estado", authenticateToken, updateOrderStatus);
+app.patch("/api/orders/:id/status", authenticateToken, updateOrderStatus);
+app.post("/api/orders/track", orderTrackingLimiter, trackOrder);
+app.post("/api/orders", createOrder);
 app.put("/api/pedidos/:id/confirmar-pago", confirmOrderPayment);
 app.delete("/api/pedidos/:id", authenticateToken, deleteOrder);
 app.post("/api/pedidos", createOrder);
 app.get("/api/admin/session", authenticateToken, (request, response) => {
-  const { email, role, expiresAt } = request.auth;
-  response.json({ user: { email, role, expiresAt } });
+  response.json({ user: request.user });
 });
 
 app.use((error, request, response, next) => {

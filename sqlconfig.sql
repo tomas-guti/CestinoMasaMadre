@@ -5,9 +5,23 @@ USE cestino_db;
 -- 2. Crear las tablas principales
 CREATE TABLE Usuario (
     id_usuario INT AUTO_INCREMENT PRIMARY KEY,
+    nombre VARCHAR(100) NOT NULL,
     email VARCHAR(254) NOT NULL UNIQUE,
     password_hash VARCHAR(60) NOT NULL,
-    rol VARCHAR(20) NOT NULL DEFAULT 'admin'
+    rol ENUM('ADMIN', 'OPERADOR') NOT NULL DEFAULT 'OPERADOR',
+    activo TINYINT(1) NOT NULL DEFAULT 1,
+    pregunta_seguridad VARCHAR(255) NULL,
+    respuesta_seguridad_hash VARCHAR(60) NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE Auditoria (
+    id_auditoria BIGINT AUTO_INCREMENT PRIMARY KEY,
+    id_usuario INT NULL,
+    accion VARCHAR(80) NOT NULL,
+    detalle VARCHAR(255) NULL,
+    fecha DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_auditoria_usuario_fecha (id_usuario, fecha),
+    FOREIGN KEY (id_usuario) REFERENCES Usuario(id_usuario) ON DELETE SET NULL
 ) ENGINE=InnoDB;
 
 CREATE TABLE Cliente (
@@ -28,7 +42,8 @@ CREATE TABLE Producto (
     precio INT NOT NULL, -- Guardamos en CLP (número entero)
     stock INT NOT NULL DEFAULT 0,
     imagen VARCHAR(255),
-    tag VARCHAR(50)
+    tag VARCHAR(50),
+    activo TINYINT(1) NOT NULL DEFAULT 1
 ) ENGINE=InnoDB;
 
 -- 3. Crear las tablas transaccionales (Pedidos)
@@ -37,7 +52,9 @@ CREATE TABLE Pedido (
     id_cliente INT NOT NULL,
     fecha DATETIME DEFAULT CURRENT_TIMESTAMP,
     total INT NOT NULL,
-    estado VARCHAR(50) NOT NULL DEFAULT 'Pendiente',
+    tipo_entrega VARCHAR(20) NOT NULL DEFAULT 'DESPACHO',
+    costo_envio INT NOT NULL DEFAULT 0,
+    estado VARCHAR(50) NOT NULL DEFAULT 'PENDIENTE',
     numero_boleta VARCHAR(100) NULL UNIQUE,
     INDEX idx_pedido_estado_fecha (estado, fecha),
     FOREIGN KEY (id_cliente) REFERENCES Cliente(id_cliente)

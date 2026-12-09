@@ -1,4 +1,5 @@
 import pool from "./db.js";
+import { registrarAuditoria } from "./authUtils.js";
 
 class RequestError extends Error {
   constructor(status, message) {
@@ -6,6 +7,17 @@ class RequestError extends Error {
     this.status = status;
   }
 }
+
+const orderStatuses = new Set([
+  "PENDIENTE",
+  "EN_PREPARACION",
+  "LISTO_RETIRO",
+  "ENTREGADO",
+  "CANCELADO",
+]);
+const deliveryTypes = new Set(["RETIRO", "DESPACHO"]);
+const deliveryCost = 2500;
+const maxOrderAmount = 2147483647;
 
 function isPositiveInteger(value) {
   return Number.isSafeInteger(value) && value > 0;
@@ -15,12 +27,19 @@ function readOrderId(value) {
   if (!/^[1-9]\d*$/.test(value)) {
     throw new RequestError(400, "El id del pedido debe ser un entero positivo.");
   }
-
   const id = Number(value);
   if (!isPositiveInteger(id) || id > 2147483647) {
     throw new RequestError(400, "El id del pedido debe ser un entero positivo.");
   }
   return id;
+}
+
+function readDeliveryType(value) {
+  const type = value === undefined ? "DESPACHO" : value;
+  if (typeof type !== "string" || !deliveryTypes.has(type)) {
+    throw new RequestError(400, "tipo_entrega debe ser RETIRO o DESPACHO.");
+  }
+  return type;
 }
 
 function handleRequestError(error, response, next) {
@@ -41,7 +60,7 @@ function readPrice(value) {
   return price;
 }
 
-function readCustomer(value) {
+function readCustomer(value, tipoEntrega) {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new RequestError(
       400,
@@ -49,7 +68,11 @@ function readCustomer(value) {
     );
   }
 
-  const { nombre, email, telefono, calle, numero, comuna } = value;
+  const { nombre, email, telefono } = value;
+  const calle = value.calle ?? "";
+  const numero = value.numero ?? "";
+  const comuna = value.comuna ?? "";
+  const requiredAddress = tipoEntrega === "DESPACHO";
   if (
     typeof nombre !== "string" ||
     !nombre.trim() ||
@@ -61,13 +84,13 @@ function readCustomer(value) {
     !telefono.trim() ||
     telefono.trim().length > 30 ||
     typeof calle !== "string" ||
-    !calle.trim() ||
+    (requiredAddress && !calle.trim()) ||
     calle.trim().length > 150 ||
     typeof numero !== "string" ||
-    !numero.trim() ||
+    (requiredAddress && !numero.trim()) ||
     numero.trim().length > 30 ||
     typeof comuna !== "string" ||
-    !comuna.trim() ||
+    (requiredAddress && !comuna.trim()) ||
     comuna.trim().length > 100
   ) {
     throw new RequestError(400, "Los datos del cliente no son válidos.");
@@ -77,9 +100,9 @@ function readCustomer(value) {
     nombre: nombre.trim(),
     email: email.trim().toLowerCase(),
     telefono: telefono.trim(),
-    calle: calle.trim(),
-    numero: numero.trim(),
-    comuna: comuna.trim(),
+    calle: requiredAddress ? calle.trim() : "",
+    numero: requiredAddress ? numero.trim() : "",
+    comuna: requiredAddress ? comuna.trim() : "",
   };
 }
 
@@ -92,7 +115,9 @@ export async function getAdminOrders(request, response, next) {
         c.nombre AS nombre_cliente,
         p.fecha,
         p.total,
+        p.costo_envio,
         p.estado,
+        p.tipo_entrega,
         c.email,
         c.telefono,
         c.calle,
@@ -125,7 +150,9 @@ export async function getAdminOrders(request, response, next) {
           comuna: row.comuna,
           fecha: row.fecha,
           total: row.total,
+          costo_envio: row.costo_envio,
           estado: row.estado,
+          tipo_entrega: row.tipo_entrega,
           productos: [],
         };
         ordersById.set(row.id_pedido, order);
@@ -149,30 +176,185 @@ export async function getAdminOrders(request, response, next) {
 }
 
 export async function updateOrderStatus(request, response, next) {
+  let connection;
+  let transactionStarted = false;
+
   try {
     const id = readOrderId(request.params.id);
     const { estado } = request.body ?? {};
-    if (typeof estado !== "string" || estado.trim().length === 0 || estado.trim().length > 50) {
-      throw new RequestError(400, "estado debe ser un texto no vacío de hasta 50 caracteres.");
+    if (typeof estado !== "string" || !orderStatuses.has(estado.trim())) {
+      throw new RequestError(400, "El estado del pedido no es válido.");
     }
 
     const normalizedStatus = estado.trim();
-    const [result] = await pool.execute(
-      "UPDATE Pedido SET estado = ? WHERE id_pedido = ?",
-      [normalizedStatus, id],
-    );
+    connection = await pool.getConnection();
+    await connection.beginTransaction();
+    transactionStarted = true;
 
-    if (result.affectedRows === 0) {
-      const [orders] = await pool.execute(
-        "SELECT id_pedido FROM Pedido WHERE id_pedido = ?",
+    const [orders] = await connection.execute(
+      "SELECT estado FROM Pedido WHERE id_pedido = ? FOR UPDATE",
+      [id],
+    );
+    if (orders.length === 0) {
+      throw new RequestError(404, "El pedido indicado no existe.");
+    }
+
+    const previousStatus = String(orders[0].estado).trim().toUpperCase();
+    if (previousStatus === "CANCELADO" && normalizedStatus !== "CANCELADO") {
+      throw new RequestError(409, "Un pedido cancelado no se puede reactivar.");
+    }
+
+    if (previousStatus === normalizedStatus) {
+      await connection.commit();
+      transactionStarted = false;
+      return response.json({ id_pedido: id, estado: normalizedStatus });
+    }
+
+    if (normalizedStatus === "CANCELADO" && previousStatus !== "CANCELADO") {
+      const [items] = await connection.execute(
+        `SELECT id_producto, cantidad
+        FROM Detalle_pedido
+        WHERE id_pedido = ?
+        ORDER BY id_producto
+        FOR UPDATE`,
         [id],
       );
-      if (orders.length === 0) {
-        throw new RequestError(404, "El pedido indicado no existe.");
+      const quantitiesByProduct = new Map();
+      for (const item of items) {
+        const productId = Number(item.id_producto);
+        const quantity = Number(item.cantidad);
+        quantitiesByProduct.set(
+          productId,
+          (quantitiesByProduct.get(productId) ?? 0) + quantity,
+        );
+      }
+
+      for (const [productId, quantity] of quantitiesByProduct) {
+        const [result] = await connection.execute(
+          "UPDATE Producto SET stock = stock + ? WHERE id_producto = ?",
+          [quantity, productId],
+        );
+        if (result.affectedRows !== 1) {
+          throw new Error(`No se pudo reintegrar el stock del producto ${productId}.`);
+        }
       }
     }
 
+    await connection.execute(
+      "UPDATE Pedido SET estado = ? WHERE id_pedido = ?",
+      [normalizedStatus, id],
+    );
+    await registrarAuditoria(
+      connection,
+      request.user.email,
+      "ORDER_STATUS_CHANGE",
+      `Pedido ${id}: ${previousStatus} -> ${normalizedStatus}`,
+    );
+    await connection.commit();
+    transactionStarted = false;
     return response.json({ id_pedido: id, estado: normalizedStatus });
+  } catch (error) {
+    if (transactionStarted && connection) {
+      try {
+        await connection.rollback();
+      } catch (rollbackError) {
+        return next(new AggregateError([error, rollbackError], "Falló la actualización y su rollback."));
+      }
+    }
+    return handleRequestError(error, response, next);
+  } finally {
+    connection?.release();
+  }
+}
+
+export async function trackOrder(request, response, next) {
+  try {
+    const { numeroPedido, email } = request.body ?? {};
+    if (
+      typeof numeroPedido !== "string" && typeof numeroPedido !== "number"
+    ) {
+      throw new RequestError(400, "Ingresa un número de pedido válido.");
+    }
+
+    const orderNumber = String(numeroPedido).trim();
+    const normalizedEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
+    if (
+      !orderNumber ||
+      orderNumber.length > 100 ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail) ||
+      normalizedEmail.length > 100
+    ) {
+      throw new RequestError(400, "Ingresa un número de pedido y correo válidos.");
+    }
+
+    const numericId = /^[1-9]\d*$/.test(orderNumber) ? Number(orderNumber) : null;
+    if (numericId !== null && (!Number.isSafeInteger(numericId) || numericId > 2147483647)) {
+      throw new RequestError(400, "El número de pedido no es válido.");
+    }
+
+    const lookupById = numericId !== null;
+    const lookupValue = lookupById ? numericId : orderNumber;
+    const [rows] = await pool.execute(
+      `SELECT
+        p.id_pedido,
+        p.numero_boleta,
+        p.fecha,
+        p.total,
+        p.costo_envio,
+        p.estado,
+        p.tipo_entrega,
+        c.nombre AS nombre_cliente,
+        c.email,
+        c.telefono,
+        c.calle,
+        c.numero,
+        c.comuna,
+        dp.id_producto,
+        pr.nombre AS nombre_producto,
+        dp.cantidad,
+        dp.precio_unitario,
+        dp.subtotal
+      FROM Pedido AS p
+      INNER JOIN Cliente AS c ON c.id_cliente = p.id_cliente
+      LEFT JOIN Detalle_pedido AS dp ON dp.id_pedido = p.id_pedido
+      LEFT JOIN Producto AS pr ON pr.id_producto = dp.id_producto
+      WHERE ${lookupById ? "p.id_pedido = ?" : "p.numero_boleta = ?"}
+        AND LOWER(c.email) = ?
+      ORDER BY dp.id_producto`,
+      [lookupValue, normalizedEmail],
+    );
+
+    if (rows.length === 0) {
+      throw new RequestError(404, "No se encontró un pedido con esos datos.");
+    }
+
+    const firstRow = rows[0];
+    return response.json({
+      id_pedido: firstRow.id_pedido,
+      numero_boleta: firstRow.numero_boleta,
+      fecha: firstRow.fecha,
+      tipo_entrega: firstRow.tipo_entrega,
+      total: firstRow.total,
+      costo_envio: firstRow.costo_envio,
+      estado: firstRow.estado,
+      cliente: {
+        nombre: firstRow.nombre_cliente,
+        email: firstRow.email,
+        telefono: firstRow.telefono,
+        calle: firstRow.tipo_entrega === "DESPACHO" ? firstRow.calle : "",
+        numero: firstRow.tipo_entrega === "DESPACHO" ? firstRow.numero : "",
+        comuna: firstRow.tipo_entrega === "DESPACHO" ? firstRow.comuna : "",
+      },
+      productos: rows
+        .filter((row) => row.id_producto !== null)
+        .map((row) => ({
+          id_producto: row.id_producto,
+          nombre: row.nombre_producto,
+          cantidad: row.cantidad,
+          precio_unitario: row.precio_unitario,
+          subtotal: row.subtotal,
+        })),
+    });
   } catch (error) {
     return handleRequestError(error, response, next);
   }
@@ -184,20 +366,22 @@ export async function confirmOrderPayment(request, response, next) {
     const numeroBoleta = `BOL-${id}-${Date.now()}`;
     const [result] = await pool.execute(
       `UPDATE Pedido
-      SET estado = 'Confirmado', numero_boleta = ?
-      WHERE id_pedido = ? AND estado = 'Pendiente'`,
+      SET numero_boleta = ?
+      WHERE id_pedido = ? AND estado = 'PENDIENTE' AND numero_boleta IS NULL`,
       [numeroBoleta, id],
     );
 
     if (result.affectedRows === 0) {
       const [orders] = await pool.execute(
-        "SELECT estado FROM Pedido WHERE id_pedido = ?",
+        "SELECT estado, numero_boleta FROM Pedido WHERE id_pedido = ?",
         [id],
       );
       if (orders.length === 0) {
         throw new RequestError(404, "El pedido indicado no existe.");
       }
-      throw new RequestError(409, "Solo se pueden confirmar pedidos pendientes.");
+      if (orders[0].estado !== "PENDIENTE" || !orders[0].numero_boleta) {
+        throw new RequestError(409, "Solo se pueden confirmar pedidos pendientes.");
+      }
     }
 
     const [rows] = await pool.execute(
@@ -206,7 +390,9 @@ export async function confirmOrderPayment(request, response, next) {
         p.numero_boleta,
         p.fecha,
         p.total,
+        p.costo_envio,
         p.estado,
+        p.tipo_entrega,
         c.nombre AS nombre_cliente,
         c.email,
         c.telefono,
@@ -236,14 +422,16 @@ export async function confirmOrderPayment(request, response, next) {
       numero_boleta: firstRow.numero_boleta,
       fecha: firstRow.fecha,
       total: firstRow.total,
+      costo_envio: firstRow.costo_envio,
       estado: firstRow.estado,
+      tipo_entrega: firstRow.tipo_entrega,
       cliente: {
         nombre: firstRow.nombre_cliente,
         email: firstRow.email,
         telefono: firstRow.telefono,
-        calle: firstRow.calle,
-        numero: firstRow.numero,
-        comuna: firstRow.comuna,
+        calle: firstRow.tipo_entrega === "DESPACHO" ? firstRow.calle : "",
+        numero: firstRow.tipo_entrega === "DESPACHO" ? firstRow.numero : "",
+        comuna: firstRow.tipo_entrega === "DESPACHO" ? firstRow.comuna : "",
       },
       productos: rows
         .filter((row) => row.nombre_producto !== null)
@@ -316,7 +504,8 @@ export async function cleanupAbandonedOrders() {
     const [orders] = await connection.execute(
       `SELECT id_pedido
       FROM Pedido
-      WHERE estado = 'Pendiente'
+      WHERE estado = 'PENDIENTE'
+        AND numero_boleta IS NULL
         AND fecha < DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 15 MINUTE)
       ORDER BY id_pedido
       FOR UPDATE`,
@@ -353,7 +542,8 @@ export async function cleanupAbandonedOrders() {
     await connection.execute(
       `DELETE FROM Pedido
       WHERE id_pedido IN (${placeholders})
-        AND estado = 'Pendiente'
+        AND estado = 'PENDIENTE'
+        AND numero_boleta IS NULL
         AND fecha < DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 15 MINUTE)`,
       orderIds,
     );
@@ -376,13 +566,17 @@ export async function cleanupAbandonedOrders() {
 }
 
 export async function createOrder(request, response, next) {
+  const body = request.body ?? {};
+  let tipoEntrega;
   let customer;
   try {
-    customer = readCustomer(request.body?.cliente);
+    tipoEntrega = readDeliveryType(body.tipo_entrega);
+    customer = readCustomer(body.cliente, tipoEntrega);
   } catch (error) {
     return handleRequestError(error, response, next);
   }
-  const { carrito } = request.body ?? {};
+  const { carrito } = body;
+  const costoEnvio = tipoEntrega === "DESPACHO" ? deliveryCost : 0;
 
   if (
     !Array.isArray(carrito) ||
@@ -438,19 +632,26 @@ export async function createOrder(request, response, next) {
       );
       customerId = customerResult.insertId;
     } else {
-      await connection.execute(
-        `UPDATE Cliente
-        SET nombre = ?, telefono = ?, calle = ?, numero = ?, comuna = ?
-        WHERE email = ?`,
-        [
-          customer.nombre,
-          customer.telefono,
-          customer.calle,
-          customer.numero,
-          customer.comuna,
-          customer.email,
-        ],
-      );
+      if (tipoEntrega === "DESPACHO") {
+        await connection.execute(
+          `UPDATE Cliente
+          SET nombre = ?, telefono = ?, calle = ?, numero = ?, comuna = ?
+          WHERE email = ?`,
+          [
+            customer.nombre,
+            customer.telefono,
+            customer.calle,
+            customer.numero,
+            customer.comuna,
+            customer.email,
+          ],
+        );
+      } else {
+        await connection.execute(
+          `UPDATE Cliente SET nombre = ?, telefono = ? WHERE email = ?`,
+          [customer.nombre, customer.telefono, customer.email],
+        );
+      }
       customerId = existingCustomers[0].id_cliente;
     }
 
@@ -459,7 +660,7 @@ export async function createOrder(request, response, next) {
     const [products] = await connection.execute(
       `SELECT id_producto, nombre, precio, stock
       FROM Producto
-      WHERE id_producto IN (${placeholders})
+      WHERE id_producto IN (${placeholders}) AND activo = 1
       ORDER BY id_producto
       FOR UPDATE`,
       productIds,
@@ -481,15 +682,21 @@ export async function createOrder(request, response, next) {
       }
 
       total += readPrice(product.precio) * quantity;
-      if (!Number.isSafeInteger(total)) {
+      if (!Number.isSafeInteger(total) || total > maxOrderAmount) {
         throw new RequestError(400, "El total del pedido excede el máximo permitido.");
       }
     }
 
+    total += costoEnvio;
+    if (!Number.isSafeInteger(total) || total > maxOrderAmount) {
+      throw new RequestError(400, "El total del pedido excede el máximo permitido.");
+    }
+
     const [orderResult] = await connection.execute(
-      `INSERT INTO Pedido (id_cliente, fecha, total, estado)
-      VALUES (?, CURRENT_TIMESTAMP, ?, 'Pendiente')`,
-      [customerId, total],
+      `INSERT INTO Pedido
+        (id_cliente, fecha, total, tipo_entrega, costo_envio, estado)
+      VALUES (?, CURRENT_TIMESTAMP, ?, ?, ?, 'PENDIENTE')`,
+      [customerId, total, tipoEntrega, costoEnvio],
     );
     const orderId = orderResult.insertId;
 
@@ -517,7 +724,13 @@ export async function createOrder(request, response, next) {
     await connection.commit();
     transactionStarted = false;
 
-    return response.status(201).json({ id_pedido: orderId, id_cliente: customerId, total });
+    return response.status(201).json({
+      id_pedido: orderId,
+      id_cliente: customerId,
+      tipo_entrega: tipoEntrega,
+      costo_envio: costoEnvio,
+      total,
+    });
   } catch (error) {
     if (transactionStarted && connection) {
       try {
