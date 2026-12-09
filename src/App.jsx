@@ -1036,7 +1036,7 @@ function ElectronicReceipt({
   );
 }
 
-function App() {
+function Storefront() {
   const [products, setProducts] = useState([]);
   const [productsLoading, setProductsLoading] = useState(true);
   const [productsError, setProductsError] = useState("");
@@ -1300,7 +1300,7 @@ function App() {
 
 const tokenStorageKey = "cestino_admin_token";
 
-function AdminLogin({ onLogin, error, submitting }) {
+function AdminLogin({ onLogin, onExit, error, submitting }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
 
@@ -1341,13 +1341,22 @@ function AdminLogin({ onLogin, error, submitting }) {
         <button className="primary-button full-button" type="submit" disabled={submitting}>
           {submitting ? "Validando..." : "Iniciar sesión"}
         </button>
-        <a className="admin-back-link" href="/">Volver a la tienda</a>
+        <a
+          className="admin-back-link"
+          href="/"
+          onClick={(event) => {
+            event.preventDefault();
+            onExit();
+          }}
+        >
+          Volver a la tienda
+        </a>
       </form>
     </main>
   );
 }
 
-export function AdminApp() {
+export function AdminApp({ onExit }) {
   const [token, setToken] = useState(() => localStorage.getItem(tokenStorageKey));
   const [authenticated, setAuthenticated] = useState(false);
   const [validating, setValidating] = useState(Boolean(token));
@@ -1420,6 +1429,7 @@ export function AdminApp() {
     setToken(null);
     setAuthenticated(false);
     setError("");
+    onExit();
   };
 
   if (validating) {
@@ -1427,10 +1437,30 @@ export function AdminApp() {
   }
 
   if (!authenticated) {
-    return <AdminLogin onLogin={login} error={error} submitting={submitting} />;
+    return <AdminLogin onLogin={login} onExit={onExit} error={error} submitting={submitting} />;
   }
 
   return <Admin onLogout={logout} />;
+}
+
+function App() {
+  const isAdminPath = () => window.location.pathname.replace(/\/+$/, "") === "/admin";
+  const [isAdminRoute, setIsAdminRoute] = useState(isAdminPath);
+
+  useEffect(() => {
+    const syncRoute = () => setIsAdminRoute(isAdminPath());
+    window.addEventListener("popstate", syncRoute);
+    return () => window.removeEventListener("popstate", syncRoute);
+  }, []);
+
+  const exitAdmin = () => {
+    window.history.pushState({}, "", "/");
+    setIsAdminRoute(false);
+  };
+
+  return isAdminRoute
+    ? <AdminApp onExit={exitAdmin} />
+    : <Storefront />;
 }
 
 export default App;
