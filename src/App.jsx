@@ -143,14 +143,13 @@ function ProductCard({ product, onAdd }) {
 function Catalog({ products, onAdd, loading, error, onRetry }) {
   const [category, setCategory] = useState("Todos");
   const categories = ["Todos", "Panes", "Pasteles"];
-  const filteredProducts =
-    category.trim().toLowerCase() === "todos"
-      ? products
-      : products.filter(
-          (product) =>
-            (product.categoria || "").trim().toLowerCase() ===
-            category.trim().toLowerCase(),
-        );
+  const normalizedCategory = category.trim().toLowerCase();
+  const filteredProducts = normalizedCategory === "todos"
+    ? products
+    : products.filter(
+        (product) =>
+          (product.categoria || "").trim().toLowerCase() === normalizedCategory,
+      );
 
   return (
     <main className="page-shell">
@@ -1270,6 +1269,7 @@ function Storefront() {
             <Brand onClick={() => navigate("catalog")} />
             <span>Pan hecho con tiempo, desde 2018.</span>
             <span>© Cestino Masa Madre</span>
+            <a className="admin-footer-link" href="#/admin">Administración</a>
           </footer>
           <CartDrawer
             open={cartOpen}
@@ -1447,24 +1447,34 @@ export function AdminApp({ onExit }) {
   return <Admin onLogout={logout} />;
 }
 
-function App() {
-  const [isAdminRoute, setIsAdminRoute] = useState(() =>
-    window.location.pathname.toLowerCase().startsWith("/admin"),
+function isAdminRoute() {
+  const { pathname, hash, search } = window.location;
+  return (
+    pathname.toLowerCase().includes("/admin") ||
+    hash.toLowerCase().includes("admin") ||
+    search.toLowerCase().includes("admin")
   );
+}
+
+function App() {
+  const [isAdminView, setIsAdminView] = useState(() => isAdminRoute());
 
   useEffect(() => {
-    const syncRoute = () =>
-      setIsAdminRoute(window.location.pathname.toLowerCase().startsWith("/admin"));
+    const syncRoute = () => setIsAdminView(isAdminRoute());
     window.addEventListener("popstate", syncRoute);
-    return () => window.removeEventListener("popstate", syncRoute);
+    window.addEventListener("hashchange", syncRoute);
+    return () => {
+      window.removeEventListener("popstate", syncRoute);
+      window.removeEventListener("hashchange", syncRoute);
+    };
   }, []);
 
   const exitAdmin = () => {
     window.history.pushState({}, "", "/");
-    setIsAdminRoute(false);
+    setIsAdminView(false);
   };
 
-  return isAdminRoute
+  return isAdminView
     ? <AdminApp onExit={exitAdmin} />
     : <Storefront />;
 }
